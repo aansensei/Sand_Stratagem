@@ -99,8 +99,10 @@ The simulation in `sim/` has no DOM or canvas code and reports to the rest of th
 
 - [x] Fixed time step, so that the same inputs always give the same battle
 - [x] Automated tests for the simulation
+- [ ] Title screen and a living main menu
 - [ ] Original art set, logo and favicons
 - [ ] WebGL sand table
+- [ ] Fortress reveal when a battle opens: hand-built citadels in the campaign, layouts generated from the seed in skirmish
 - [ ] Daily challenge with replays and a leaderboard on Cloudflare Workers and D1
 
 ## Known limitations
