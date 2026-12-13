@@ -1,0 +1,9 @@
+# Only the files the game loads are published. Add new top-level asset folders here.
+*
+!index.html
+!css/
+!css/**
+!js/
+!js/**
+!assets/
+!assets/**
