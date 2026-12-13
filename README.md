@@ -20,8 +20,8 @@ Written in vanilla JavaScript with **no runtime dependencies and no build step**
 ES modules need HTTP, so serve the folder:
 
 ```bash
-git clone https://github.com/aansensei/Sand_Stratagem.git
-cd Sand_Stratagem
+git clone https://github.com/aansensei/sand_stratagem.git
+cd sand_stratagem
 python -m http.server 8080
 ```
 
