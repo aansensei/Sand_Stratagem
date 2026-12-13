@@ -52,7 +52,7 @@ Every battle uses a visible **Battle Seed** (e.g., `CHU-7492`) powered by determ
 ## Project Structure / Cấu Trúc Dự Án
 
 ```text
-binh-tien-sa-ban/
+Sand_Stratagem/
 ├── index.html
 ├── README.md
 ├── css/
