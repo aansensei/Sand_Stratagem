@@ -1,11 +1,12 @@
 /**
  * Carved Wooden/Jade Military Token & Stratagem Overlay Renderer (unitRenderer.js).
- * Draws Han (jade-cyan & gold) and Chu (vermilion & charcoal) tokens with Hanzi icons,
+ * Draws Han (jade-cyan & gold) and Chu (vermilion & charcoal) tokens with line icons,
  * fluttering miniature banners, directional facing wedges, HP bars, glowing circular
  * Morale rings, Death Ground auras, and Fog-of-War `?` mystery tokens.
  */
 
 import { FACTIONS, PALETTE, UNIT_STATS } from '../core/constants.js';
+import { drawIcon } from './icons.js';
 
 export function renderStratagemEffects(ctx, stratagems, metrics, time) {
   if (!stratagems) return;
@@ -39,11 +40,7 @@ export function renderStratagemEffects(ctx, stratagems, metrics, time) {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#fff5db';
-    ctx.font = `700 ${Math.max(11, Math.round(tileSize * 0.26))}px "Noto Serif", Georgia, serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('陳', cx, cy);
+    drawIcon(ctx, 'DECOY', cx, cy, tileSize * 0.34, '#fff5db');
     ctx.restore();
   }
 
@@ -212,12 +209,8 @@ function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
   ctx.arc(px, cy, r + 1.8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * moraleRatio);
   ctx.stroke();
 
-  // Hanzi military emblem (步 騎 弓 車)
-  ctx.fillStyle = u.hitFlash > 0 ? PALETTE.ink : '#f8ecd4';
-  ctx.font = `700 ${Math.max(12, Math.round(r * 1.15))}px "Noto Serif", "Songti SC", Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stats.hanzi, px, cy + 1);
+  // Unit type emblem
+  drawIcon(ctx, u.type, px, cy, r * 1.35, u.hitFlash > 0 ? PALETTE.ink : '#f8ecd4');
 
   // Fluttering miniature banner (dropped when routed!)
   if (!u.routed) {

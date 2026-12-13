@@ -17,6 +17,7 @@ import {
   UNIT_STATS,
 } from '../core/constants.js';
 import { isDeathGroundTile } from '../sim/battleEngine.js';
+import { drawIcon } from './icons.js';
 
 export function computeBoardMetrics(canvasWidth, canvasHeight) {
   const padX = 24;
@@ -344,11 +345,7 @@ function drawCommandFlag(ctx, cx, cy, tileSize, time) {
   ctx.lineWidth = 1.3;
   ctx.stroke();
 
-  // Hanzi '帥' (Commander)
-  ctx.fillStyle = '#f6e7c7';
-  ctx.font = `700 ${Math.max(10, Math.round(tileSize * 0.24))}px "Noto Serif", Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('帥', cx + tileSize * 0.08, cy - tileSize * 0.15);
+  // Commander star on the banner
+  drawIcon(ctx, 'COMMANDER', cx + tileSize * 0.08, cy - tileSize * 0.15, tileSize * 0.28, '#f6e7c7');
   ctx.restore();
 }

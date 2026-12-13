@@ -9,7 +9,6 @@ const STORAGE_KEY = 'sand_stratagem_lang';
 export const DICTIONARY = {
   vi: {
     'game.title': 'Sand Stratagem',
-    'game.hanzi': '沙盤奇謀',
     'game.subtitle': 'Sa Bàn Hán Sở Tranh Hùng',
     'game.era': '206 – 202 TCN • Hoài Âm Hầu Hàn Tín',
     'game.tagline': 'Điểm binh cân lương, bày binh bố trận, tung kỳ kế phá thành Sở trên sa bàn cổ.',
@@ -192,7 +191,6 @@ export const DICTIONARY = {
 
   en: {
     'game.title': 'Sand Stratagem',
-    'game.hanzi': '沙盤奇謀',
     'game.subtitle': 'Chu–Han Tactical Siege',
     'game.era': '206 – 202 BCE • Marquis of Huaiyin',
     'game.tagline': 'Weigh gold and rations, read the terrain, and unleash Han Xin’s stratagems across the ancient war table.',
@@ -440,7 +438,7 @@ class I18nManager {
     if (!root) return;
     if (typeof document !== 'undefined' && document.documentElement) {
       document.documentElement.lang = this.lang;
-      document.title = `${this.t('game.title')} (${this.t('game.hanzi')})`;
+      document.title = this.t('game.title');
     }
     root.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');

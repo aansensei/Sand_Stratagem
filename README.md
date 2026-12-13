@@ -1,81 +1,103 @@
-# Sand Stratagem (沙盤奇謀)
+# Sand Stratagem
 
-**VI:** Game chiến thuật công thành & hậu cần tự động lấy bối cảnh Hán–Sở Tranh Hùng (206–202 TCN), xây dựng bằng HTML5 Canvas 2D thuần, ES Modules và Web Audio API.  
-**EN:** A Chu–Han Contention (206–202 BCE) tactical siege, logistics, and auto-battler built with pure HTML5 Canvas 2D, Vanilla JS ES Modules, and procedural Web Audio API.
+A small tactics game set in the Chu–Han Contention (206 to 202 BCE). You play Han Xin's army: buy troops, decide how long to starve the fortress, place your units, then watch the battle play out and use three one-shot stratagems to turn it.
 
----
+Plain HTML, CSS and JavaScript (ES modules), drawn on a 2D canvas, with sound synthesized through the Web Audio API. No dependencies and no build step. The interface is available in Vietnamese and English.
 
-## Quickstart / Chạy Ngay Không Cần Build
+## Run it
 
-Zero npm dependencies or build tools required. Serve the folder with any static HTTP server (ES Modules require HTTP/HTTPS rather than `file://`):
+ES modules do not load from `file://`, so serve the folder over HTTP:
 
 ```bash
-# Option 1: Python 3
-python3 -m http.server 8080
+python -m http.server 8080
+```
 
-# Option 2: Node.js (npx)
+or
+
+```bash
 npx serve .
 ```
 
-Then open `http://localhost:8080` in your browser.  
-*(Mở trình duyệt tại `http://localhost:8080`, hỗ trợ chuyển đổi ngôn ngữ **VI | EN** tức thì ngay trên thanh HUD.)*
+Then open `http://localhost:8080`.
 
----
+## How a battle works
 
-## Gameplay Loop / Chu Trình Chiến Dịch (3 Giai Đoạn)
+### 1. Logistics
 
-1. **Logistics & Siege Council (Điểm Binh & Cân Lương):**
-   - Spend **Gold (Vàng)** and **Provisions (Lương Thảo)** on Shield Infantry (**步**), Heavy Cavalry (**騎**, 2× provisions upkeep), Crossbowmen (**弓**), and Siege Rams (**車**).
-   - Choose **0–3 Days to Besiege (Vây Thành)** to weaken Chu Gates (-15% HP/day) and Chu Morale (-10/day) at the cost of extra Provisions. Negative provisions cause starvation (-20% Han Morale).
-   - Optionally spend Gold on **Scouts (Thám Mã)** to unmask hidden Chu ambushers (`?`) in forests and behind walls.
-2. **War-Table Deployment (Bày Binh Bố Trận):**
-   - Place units on the `14×9` grid (click to place, drag to reposition, right-click to recall).
-   - **Death Ground (Bối Thủy Nhất Chiến):** Deploying a Han unit with a `RIVER` tile directly at its back grants **+35% ATK**, immunity to routing, and **+15% damage taken**.
-3. **Real-Time Auto-Battle & Stratagems (Khai Chiến & Tung Kế):**
-   - Control battle pace (`Pause`, `1x`, `2x`, or press `Space`).
-   - Trigger Han Xin’s 3 Stratagems:
-     - **Feint at Chencang (Ám Độ Trần Thương):** Phantom banner & smoke that taunts nearby Chu units for 6s.
-     - **Four-Sided Ambush (Phục Binh Tứ Phía):** +50% speed and guaranteed morale-shock strike for flanking/concealed Han units for 5s.
-     - **Songs of Chu (Tứ Diện Sở Ca):** Area morale drain (-25 Morale, amplified on weakened or besieged defenders).
+Each campaign gives you gold and provisions. Gold buys units. Every unit also eats provisions, and running below zero lowers your army's starting morale.
 
----
+- **Besiege** for 0 to 3 days. Each day removes 15% of gate HP and 10 points of enemy morale, and costs extra provisions (35% of your army's upkeep).
+- **Scout** for 25 gold to reveal enemies hidden before deployment.
 
-## Dynamic Chu AI Engine / Hệ Thống AI Quân Sở Theo Thế Trận
+### 2. Deployment
 
-Every battle uses a visible **Battle Seed** (e.g., `CHU-7492`) powered by deterministic **Mulberry32 PRNG**:
-- **`aiDoctrine.js`:** 5 distinct Chu doctrines (`IRON_WALL`, `HAMMER_AND_ANVIL`, `KILL_ZONE`, `XIANG_YU_VANGUARD`, `DECEPTIVE_TRAP`).
-- **`aiComposer.js`:** Dynamically drafts Chu units within the stage budget with ±15% composition variance.
-- **`aiDeployer.js`:** Evaluates all valid defender tiles via an Influence/Utility score (`terrain + chokepoint + elevation + doctrine + synergy - crowding`) and samples placements using **Top-K Softmax**.
+Place units on the left side of a 14×9 grid. Click to place, drag to move, right-click to recall.
 
----
+A unit with a river directly behind it is on **Death Ground**: +35% attack, cannot rout, takes 15% more damage.
 
-## Project Structure / Cấu Trúc Dự Án
+### 3. Battle
+
+Units move and fight on their own. Pause, run at 1× or 2×, or press Space. Each stratagem can be used once per battle.
+
+| Stratagem | Effect |
+|---|---|
+| Feint at Chencang | A decoy banner draws nearby Chu units for 6 seconds |
+| Ambush from All Sides | Units in forests or on the flanks move 50% faster and hit morale harder for 5 seconds |
+| Songs of Chu | Drains enemy morale in an area, more on wounded or besieged troops |
+
+You win by taking the Chu command flag or by breaking every enemy unit.
+
+## Units
+
+| Unit | Gold | Provisions | Role |
+|---|---|---|---|
+| Shield Infantry | 25 | 10 | Blocks arrows for itself and neighbors, stops head-on cavalry |
+| Heavy Cavalry | 50 | 20 | Fast; flank and rear charges break morale |
+| Crossbowmen | 35 | 10 | Long range, stronger on hills and walls, weak in melee |
+| Siege Ram | 75 | 15 | Destroys gates |
+
+## Terrain
+
+| Tile | Effect |
+|---|---|
+| Plain | None |
+| River | Impassable, can put a unit on Death Ground |
+| Ford | Crossable, slow, slightly more exposed to arrows |
+| Forest | Hides units, reduces arrow damage, slows cavalry and rams |
+| Hill | More range and damage for archers, downhill bonus in melee |
+| Wall | Only archers can stand on it |
+| Gate | Blocks the way until destroyed |
+
+## Enemy AI
+
+Every battle has a seed such as `CHU-7492`. The same seed produces the same map (in the random skirmish), doctrine, army and enemy placement.
+
+- `js/ai/aiDoctrine.js` picks one of five defensive doctrines.
+- `js/ai/aiComposer.js` spends the stage budget on an army that fits the doctrine.
+- `js/ai/aiDeployer.js` scores every legal tile (terrain, chokepoints, elevation, synergy, crowding) and samples from the best ones.
+
+## Project layout
 
 ```text
-Sand_Stratagem/
-├── index.html
-├── README.md
-├── css/
-│   └── style.css
-└── js/
-    ├── main.js
-    ├── core/
-    │   ├── i18n.js
-    │   ├── rng.js
-    │   └── constants.js
-    ├── data/
-    │   └── stages.js
-    ├── ai/
-    │   ├── aiDoctrine.js
-    │   ├── aiComposer.js
-    │   └── aiDeployer.js
-    ├── sim/
-    │   ├── battleEngine.js
-    │   └── stratagems.js
-    ├── render/
-    │   ├── boardRenderer.js
-    │   ├── unitRenderer.js
-    │   └── fxPool.js
-    └── audio/
-        └── soundEngine.js
+index.html
+css/style.css
+js/
+  main.js            state machine, input, UI
+  core/              constants, i18n, seeded RNG
+  data/stages.js     three campaign maps and the skirmish generator
+  ai/                doctrine, army composition, deployment
+  sim/               battle engine and stratagems
+  render/            board, units, effects, icons
+  audio/             synthesized sound
 ```
+
+## Known limitations
+
+- The battle steps by frame time, so the same setup can end differently on different machines. Server-verified scores need a fixed time step first.
+- There are no automated tests.
+
+## Roadmap
+
+- A custom art set, logo and favicons
+- WebGL rendering
+- A daily challenge with a shared seed, replays and a leaderboard, served by a Cloudflare Worker with a D1 database

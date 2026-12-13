@@ -15,3 +15,6 @@ desktop.ini
 
 # Dependencies
 node_modules/
+
+# Local handoff files
+handoff/

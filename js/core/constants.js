@@ -144,7 +144,6 @@ export const UNIT_TYPES = Object.freeze({
 export const UNIT_STATS = Object.freeze({
   [UNIT_TYPES.INFANTRY]: {
     type: UNIT_TYPES.INFANTRY,
-    hanzi: '步',
     nameKey: 'unit.infantry.name',
     roleKey: 'unit.infantry.role',
     goldCost: 25,
@@ -167,7 +166,6 @@ export const UNIT_STATS = Object.freeze({
   },
   [UNIT_TYPES.CAVALRY]: {
     type: UNIT_TYPES.CAVALRY,
-    hanzi: '騎',
     nameKey: 'unit.cavalry.name',
     roleKey: 'unit.cavalry.role',
     goldCost: 50,
@@ -190,7 +188,6 @@ export const UNIT_STATS = Object.freeze({
   },
   [UNIT_TYPES.ARCHER]: {
     type: UNIT_TYPES.ARCHER,
-    hanzi: '弓',
     nameKey: 'unit.archer.name',
     roleKey: 'unit.archer.role',
     goldCost: 35,
@@ -212,7 +209,6 @@ export const UNIT_STATS = Object.freeze({
   },
   [UNIT_TYPES.SIEGE_RAM]: {
     type: UNIT_TYPES.SIEGE_RAM,
-    hanzi: '車',
     nameKey: 'unit.siege_ram.name',
     roleKey: 'unit.siege_ram.role',
     goldCost: 75,
@@ -245,7 +241,6 @@ export const STRATAGEMS = Object.freeze({
     nameKey: 'stratagem.decoy.name',
     shortKey: 'stratagem.decoy.short',
     descKey: 'stratagem.decoy.desc',
-    hanzi: '陳',
     duration: 6.0,
     radius: 4.0,
     requiresTarget: true,
@@ -256,7 +251,6 @@ export const STRATAGEMS = Object.freeze({
     nameKey: 'stratagem.ambush.name',
     shortKey: 'stratagem.ambush.short',
     descKey: 'stratagem.ambush.desc',
-    hanzi: '伏',
     duration: 5.0,
     speedBonus: 0.5, // +50% movement speed
     moraleShockBonus: 18,
@@ -268,7 +262,6 @@ export const STRATAGEMS = Object.freeze({
     nameKey: 'stratagem.chu_songs.name',
     shortKey: 'stratagem.chu_songs.short',
     descKey: 'stratagem.chu_songs.desc',
-    hanzi: '歌',
     duration: 2.8,
     radius: 3.6,
     moraleDrain: 25,

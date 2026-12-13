@@ -34,6 +34,7 @@ import { computeBoardMetrics, renderBoard } from './render/boardRenderer.js';
 import { renderStratagemEffects, renderUnits } from './render/unitRenderer.js';
 import { FxPool } from './render/fxPool.js';
 import { soundEngine } from './audio/soundEngine.js';
+import { iconSvg } from './render/icons.js';
 
 class WarTableApp {
   constructor() {
@@ -459,7 +460,7 @@ class WarTableApp {
       const card = document.createElement('div');
       card.className = 'recruit-card';
       card.innerHTML = `
-        <div class="unit-badge">${s.hanzi}</div>
+        <div class="unit-badge">${iconSvg(type)}</div>
         <div class="recruit-info">
           <strong>${t(s.nameKey)}</strong>
           <div class="recruit-costs">${s.goldCost} ${t('logistics.gold_short')} • ${s.provisionsCost} ${t('logistics.prov_short')}</div>
@@ -658,7 +659,7 @@ class WarTableApp {
       btn.className = `reserve-chip ${this.selectedReserveType === type && left > 0 ? 'selected' : ''}`;
       btn.disabled = left <= 0;
       btn.innerHTML = `
-        <div class="unit-badge">${s.hanzi}</div>
+        <div class="unit-badge">${iconSvg(type)}</div>
         <div>
           <strong style="display:block;font-size:0.8rem">${t(s.nameKey)}</strong>
           <span class="small-note">×${left}</span>
@@ -785,7 +786,7 @@ class WarTableApp {
       card.className = `stratagem-card ${isTargeting ? 'active-target' : ''}`;
       card.disabled = used || this.engine.finished;
       card.innerHTML = `
-        <div class="stratagem-seal" style="background:${def.color}">${def.hanzi}</div>
+        <div class="stratagem-seal" style="background:${def.color}">${iconSvg(def.id)}</div>
         <div style="flex:1">
           <div class="stratagem-head">
             <strong>${t(def.nameKey)}</strong>
