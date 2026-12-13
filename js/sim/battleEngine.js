@@ -1,7 +1,7 @@
 /**
- * Real-Time Auto-Battle Simulation Engine (battleEngine.js).
- * Completely decoupled from DOM/Canvas so it can run at 60fps in-browser
- * or headlessly for deterministic unit testing.
+ * Fixed-timestep (30 Hz) auto-battle simulation engine.
+ * Decoupled from DOM and Canvas so identical inputs produce identical results
+ * in both the browser and Node.
  */
 
 import {
@@ -9,18 +9,22 @@ import {
   FACTIONS,
   GRID_COLS,
   GRID_ROWS,
+  MAX_BATTLE_TICKS,
   PALETTE,
   SIEGE_CONSTANTS,
+  SIM_FIXED_DT,
+  SIM_TICK_RATE,
   TERRAIN,
   TERRAIN_CONFIG,
   UNIT_STATS,
   UNIT_TYPES,
 } from '../core/constants.js';
+import { SeededRNG } from '../core/rng.js';
 import { StratagemManager } from './stratagems.js';
 
 /**
- * Checks whether deploying a Han unit at (col, row) triggers Back-to-the-River (Bối Thủy).
- * True when there is a RIVER tile directly behind (west of) the unit.
+ * Checks whether deploying a Han unit at (col, row) triggers Back-to-the-River (Death Ground).
+ * True when there is a RIVER tile directly west of the unit.
  */
 export function isDeathGroundTile(stage, col, row) {
   if (!stage || !stage.grid) return false;
@@ -30,8 +34,36 @@ export function isDeathGroundTile(stage, col, row) {
   return stage.grid[row][col - 1] === TERRAIN.RIVER;
 }
 
+function normalizeTarget(targetPos) {
+  if (!targetPos) return null;
+  return { x: Number(targetPos.x), y: Number(targetPos.y) };
+}
+
+function normalizeScheduledInputs(scheduledInputs) {
+  if (!Array.isArray(scheduledInputs) || scheduledInputs.length === 0) return [];
+  return scheduledInputs
+    .map((entry, index) => ({
+      tick: Math.max(0, Math.floor(Number(entry.tick) || 0)),
+      id: entry.id,
+      target: normalizeTarget(entry.target ?? (entry.x !== undefined && entry.y !== undefined ? { x: entry.x, y: entry.y } : null)),
+      order: index,
+    }))
+    .sort((a, b) => a.tick - b.tick || a.order - b.order);
+}
+
 export class BattleEngine {
-  constructor({ stage, hanDeployments, chuDeployments, doctrine, besiegeDays = 0, starving = false, listeners = {} }) {
+  constructor({
+    stage,
+    hanDeployments,
+    chuDeployments,
+    doctrine,
+    besiegeDays = 0,
+    starving = false,
+    seed = 'BATTLE-DEFAULT',
+    rng = null,
+    scheduledInputs = null,
+    listeners = {},
+  }) {
     this.stage = {
       ...stage,
       grid: stage.grid.map((row) => row.slice()),
@@ -42,13 +74,21 @@ export class BattleEngine {
     this.besiegeDays = besiegeDays;
     this.starving = starving;
     this.listeners = listeners;
+    this.rng = rng ? rng.fork('battle') : new SeededRNG(seed).fork('battle');
     this.stratagems = new StratagemManager();
 
+    this.tickRate = SIM_TICK_RATE;
+    this.fixedDt = SIM_FIXED_DT;
+    this.tick = 0;
     this.elapsed = 0;
     this.finished = false;
-    this.winner = null; // FACTIONS.HAN | FACTIONS.CHU
-    this.victoryReason = null; // 'FLAG' | 'ROUT' | 'DEFEAT'
+    this.winner = null;
+    this.victoryReason = null;
     this.flagCaptureProgress = 0;
+
+    this.inputLog = [];
+    this._scheduledInputs = normalizeScheduledInputs(scheduledInputs);
+    this._scheduledCursor = 0;
 
     // Apply pre-battle siege days to gates
     const gateMult = Math.max(
@@ -79,14 +119,20 @@ export class BattleEngine {
         25,
         deathGround ? stats.morale : stats.morale - hanStarvePenalty
       );
+      const startX = d.col + 0.5;
+      const startY = d.row + 0.5;
+      const animPhase = this.rng.next() * Math.PI * 2;
 
       this.units.push({
         id: d.id,
         faction: FACTIONS.HAN,
         type: d.type,
-        x: d.col + 0.5,
-        y: d.row + 0.5,
-        facing: 0, // Facing east (0 rad)
+        x: startX,
+        y: startY,
+        prevX: startX,
+        prevY: startY,
+        facing: 0,
+        prevFacing: 0,
         hp: stats.maxHp,
         maxHp: stats.maxHp,
         morale: startMorale,
@@ -100,7 +146,8 @@ export class BattleEngine {
         ambushBuffTimer: 0,
         ambushShockReady: false,
         hitFlash: 0,
-        animPhase: Math.random() * Math.PI * 2,
+        animPhase,
+        prevAnimPhase: animPhase,
         targetId: null,
         isMoving: false,
       });
@@ -109,14 +156,20 @@ export class BattleEngine {
     for (const d of chuDeployments) {
       const stats = UNIT_STATS[d.type];
       const startMorale = Math.max(35, stats.morale - chuMoralePenalty);
+      const startX = d.col + 0.5;
+      const startY = d.row + 0.5;
+      const animPhase = this.rng.next() * Math.PI * 2;
 
       this.units.push({
         id: d.id,
         faction: FACTIONS.CHU,
         type: d.type,
-        x: d.col + 0.5,
-        y: d.row + 0.5,
-        facing: Math.PI, // Facing west (PI rad)
+        x: startX,
+        y: startY,
+        prevX: startX,
+        prevY: startY,
+        facing: Math.PI,
+        prevFacing: Math.PI,
         hp: stats.maxHp,
         maxHp: stats.maxHp,
         morale: startMorale,
@@ -130,7 +183,8 @@ export class BattleEngine {
         ambushBuffTimer: 0,
         ambushShockReady: false,
         hitFlash: 0,
-        animPhase: Math.random() * Math.PI * 2,
+        animPhase,
+        prevAnimPhase: animPhase,
         targetId: null,
         isMoving: false,
       });
@@ -158,6 +212,32 @@ export class BattleEngine {
     this.emitEvent('callout', { key: i18nKey, x, y, color });
   }
 
+  /**
+   * Activates a stratagem at the current simulation tick and records it in the input log.
+   * @returns {boolean} true if activated.
+   */
+  activateStratagem(id, targetPos = null) {
+    if (this.finished) return false;
+    const normalizedTarget = normalizeTarget(targetPos);
+    const ok = this.stratagems.activate(id, normalizedTarget, this);
+    if (ok) {
+      this.inputLog.push({
+        tick: this.tick,
+        id,
+        target: normalizedTarget,
+      });
+    }
+    return ok;
+  }
+
+  getInputLog() {
+    return this.inputLog.map((entry) => ({
+      tick: entry.tick,
+      id: entry.id,
+      target: entry.target ? { x: entry.target.x, y: entry.target.y } : null,
+    }));
+  }
+
   getTerrainAt(x, y) {
     const c = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(x)));
     const r = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(y)));
@@ -181,7 +261,7 @@ export class BattleEngine {
   }
 
   /**
-   * Lightweight BFS next-step waypoint on the 14x9 grid so units smoothly navigate
+   * Lightweight BFS next-step waypoint on the 14x9 grid so units navigate
    * around rivers, through fords, and through breached gates.
    */
   findNextWaypoint(startX, startY, goalX, goalY, unitType, allowIntactGateGoal = false) {
@@ -282,7 +362,7 @@ export class BattleEngine {
         u.concealed = false;
         continue;
       }
-      // Revealed if any enemy is within 2.0 tiles
+      // Revealed if any enemy is within 2.05 tiles
       let spotted = false;
       for (const other of this.units) {
         if (!other.alive || other.routed || other.faction === u.faction) continue;
@@ -297,7 +377,7 @@ export class BattleEngine {
 
   selectTarget(u) {
     const decoy = this.stratagems.activeDecoy;
-    // Chu units near Decoy Banner are taunted toward the phantom vanguard!
+    // Chu units near Decoy Banner are taunted toward the decoy
     if (u.faction === FACTIONS.CHU && decoy) {
       const distDecoy = Math.hypot(decoy.x - u.x, decoy.y - u.y);
       if (distDecoy <= decoy.radius) {
@@ -334,7 +414,6 @@ export class BattleEngine {
       const dist = Math.hypot(e.x - u.x, e.y - u.y);
       let score = -dist * 2.2;
 
-      // Tactical targeting preferences
       if (u.type === UNIT_TYPES.CAVALRY && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM)) {
         score += 3.2;
       }
@@ -344,7 +423,6 @@ export class BattleEngine {
       if (u.faction === FACTIONS.CHU && this.doctrine.id === 'XIANG_YU_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) {
         score += 3.5;
       }
-      // Prefer targets that don't require crossing an intact wall
       if (!UNIT_STATS[u.type].isRanged && intactGates.length > 0) {
         const wallCol = intactGates[0].col;
         const crossesWall = (u.x < wallCol && e.x > wallCol + 1) || (u.x > wallCol + 1 && e.x < wallCol);
@@ -376,7 +454,7 @@ export class BattleEngine {
       }
     }
 
-    // If a gate is breached and a Han unit is already inside or no closer enemy, push toward the Command Flag!
+    // Once a gate is breached, Han units advance toward the Command Flag when clear
     const anyGateBreached = this.stage.gates.some((g) => g.breached) || this.stage.gates.length === 0;
     if (u.faction === FACTIONS.HAN && anyGateBreached) {
       const flagX = this.stage.flagPos.col + 0.5;
@@ -393,7 +471,6 @@ export class BattleEngine {
   applyMoraleDamage(target, amount, sourceX, sourceY) {
     if (!target.alive || target.routed) return;
     if (target.deathGround && DEATH_GROUND_BUFF.immuneToRout) {
-      // Immune to routing; morale floor stays at 20
       target.morale = Math.max(20, target.morale - amount * 0.4);
       return;
     }
@@ -419,7 +496,7 @@ export class BattleEngine {
   resolveAttack(attacker, target) {
     const stats = UNIT_STATS[attacker.type];
     const terrainA = this.getTerrainAt(attacker.x, attacker.y);
-    attacker.concealed = false; // Attacking breaks concealment
+    attacker.concealed = false;
     attacker.facing = Math.atan2(target.y - attacker.y, target.x - attacker.x);
 
     if (target.kind === 'DECOY') {
@@ -467,28 +544,23 @@ export class BattleEngine {
     const attackAngle = Math.atan2(defender.y - attacker.y, defender.x - attacker.x);
     let angleDiff = Math.abs(attackAngle - defender.facing);
     if (angleDiff > Math.PI) angleDiff = Math.PI * 2 - angleDiff;
-    // If attacker hits defender from side or rear (moving roughly same direction as defender faces)
-    const isFlankOrRear = angleDiff < 1.95; // < ~112 deg means coming from side/back rather than head-on (~180 deg)
+    const isFlankOrRear = angleDiff < 1.95;
 
     let dmg = stats.atk;
     let moraleShock = stats.moraleShock;
 
-    // Death Ground offense
     if (attacker.deathGround) {
       dmg *= DEATH_GROUND_BUFF.atkMult;
     }
 
     if (stats.isRanged) {
-      // Ranged combat modifiers
       dmg *= TERRAIN_CONFIG[terrainA].archerDmgMult || 1.0;
       dmg *= TERRAIN_CONFIG[terrainD].arrowDmgMult || 1.0;
 
-      // Frontal Shield Infantry arrow mitigation
       if (!isFlankOrRear && defStats.frontalArrowReduction) {
         dmg *= 1 - defStats.frontalArrowReduction;
       }
 
-      // Nearby friendly Shield Infantry provides arrow cover
       if (defender.type !== UNIT_TYPES.INFANTRY) {
         const covered = this.units.some(
           (ally) =>
@@ -504,7 +576,6 @@ export class BattleEngine {
         }
       }
 
-      // Fragile if forced into close quarters
       if (target.dist < 1.35) {
         dmg *= stats.meleePenalty;
       }
@@ -517,7 +588,6 @@ export class BattleEngine {
         faction: attacker.faction,
       });
     } else {
-      // Melee combat modifiers
       if (terrainA === TERRAIN.HILL && terrainD !== TERRAIN.HILL) {
         dmg *= 1 + (TERRAIN_CONFIG[TERRAIN.HILL].downhillChargeBonus || 0.2);
       }
@@ -525,10 +595,9 @@ export class BattleEngine {
       if (attacker.type === UNIT_TYPES.CAVALRY) {
         if (isFlankOrRear) {
           dmg *= stats.flankDamageMult;
-          moraleShock *= stats.flankMoraleShockMult; // +60% morale shock
+          moraleShock *= stats.flankMoraleShockMult;
           this.emitCallout('callout.flank', defender.x, defender.y - 0.35, '#e2a354');
         } else if (defender.type === UNIT_TYPES.INFANTRY) {
-          // Weak when charging head-on into braced infantry
           dmg *= stats.frontalInfantryPenalty;
           this.emitCallout('callout.braced', defender.x, defender.y - 0.35, PALETTE.hanPrimary);
         }
@@ -541,17 +610,14 @@ export class BattleEngine {
         dmg *= stats.antiCavalryBracedMult;
       }
 
-      // Armor mitigation (halved on flank/rear)
       const effectiveArmor = isFlankOrRear ? defStats.armor * 0.45 : defStats.armor;
       dmg = Math.max(4, dmg - effectiveArmor);
     }
 
-    // Death Ground takes +15% damage
     if (defender.deathGround) {
       dmg *= DEATH_GROUND_BUFF.dmgTakenMult;
     }
 
-    // Four-Sided Ambush guaranteed morale-shock strike
     if (attacker.ambushShockReady) {
       moraleShock += 18;
       dmg *= 1.25;
@@ -567,7 +633,6 @@ export class BattleEngine {
     if (defender.hp <= 0) {
       defender.alive = false;
       this.emitEvent('death', { unit: defender });
-      // Nearby allies lose morale when a unit is wiped out
       for (const ally of this.units) {
         if (!ally.alive || ally.routed || ally.faction !== defender.faction) continue;
         if (Math.hypot(ally.x - defender.x, ally.y - defender.y) <= 2.3) {
@@ -577,19 +642,48 @@ export class BattleEngine {
     }
   }
 
-  step(dt) {
+  _snapshotRenderState() {
+    for (const u of this.units) {
+      u.prevX = u.x;
+      u.prevY = u.y;
+      u.prevFacing = u.facing;
+      u.prevAnimPhase = u.animPhase;
+    }
+    this.stratagems.snapshotForRender();
+  }
+
+  _applyScheduledInputsForCurrentTick() {
+    while (
+      this._scheduledCursor < this._scheduledInputs.length &&
+      this._scheduledInputs[this._scheduledCursor].tick <= this.tick
+    ) {
+      const entry = this._scheduledInputs[this._scheduledCursor++];
+      this.activateStratagem(entry.id, entry.target);
+    }
+  }
+
+  /**
+   * Advances the battle by exactly one fixed 30 Hz tick (1/30 s).
+   */
+  stepTick() {
     if (this.finished) return;
-    const clampedDt = Math.min(dt, 0.05);
-    this.elapsed += clampedDt;
-    this.stratagems.update(clampedDt);
+
+    this._snapshotRenderState();
+    this._applyScheduledInputsForCurrentTick();
+
+    const dt = this.fixedDt;
+    this.tick += 1;
+    this.elapsed = this.tick / this.tickRate;
+
+    this.stratagems.update(dt);
     this.updateConcealment();
 
     for (const u of this.units) {
       if (!u.alive || u.fled) continue;
-      u.animPhase += clampedDt * 5.2;
-      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - clampedDt);
-      if (u.ambushBuffTimer > 0) u.ambushBuffTimer = Math.max(0, u.ambushBuffTimer - clampedDt);
-      if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - clampedDt);
+      u.animPhase += dt * 5.2;
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
+      if (u.ambushBuffTimer > 0) u.ambushBuffTimer = Math.max(0, u.ambushBuffTimer - dt);
+      if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt);
 
       const stats = UNIT_STATS[u.type];
       const terrain = this.getTerrainAt(u.x, u.y);
@@ -601,7 +695,7 @@ export class BattleEngine {
       if (u.routed) {
         const fleeDir = u.faction === FACTIONS.HAN ? -1 : 1;
         u.facing = fleeDir < 0 ? Math.PI : 0;
-        u.x += fleeDir * stats.speed * 1.15 * clampedDt;
+        u.x += fleeDir * stats.speed * 1.15 * dt;
         u.isMoving = true;
         if (u.x < -0.35 || u.x > GRID_COLS + 0.35) {
           u.fled = true;
@@ -609,9 +703,9 @@ export class BattleEngine {
         continue;
       }
 
-      // Passive slight morale recovery when untouched and near allies
+      // Passive slight morale recovery when untouched
       if (u.morale < u.maxMorale && u.hitFlash <= 0) {
-        u.morale = Math.min(u.maxMorale, u.morale + 0.55 * clampedDt);
+        u.morale = Math.min(u.maxMorale, u.morale + 0.55 * dt);
       }
 
       const target = this.selectTarget(u);
@@ -627,7 +721,7 @@ export class BattleEngine {
         const fx = this.stage.flagPos.col + 0.5;
         const fy = this.stage.flagPos.row + 0.5;
         if (Math.hypot(fx - u.x, fy - u.y) <= 0.78) {
-          this.flagCaptureProgress += clampedDt;
+          this.flagCaptureProgress += dt;
           if (this.flagCaptureProgress >= 0.45) {
             this._finishBattle(FACTIONS.HAN, 'FLAG');
             this.emitCallout('callout.flag_captured', fx, fy - 0.35, PALETTE.hanAccent);
@@ -675,8 +769,8 @@ export class BattleEngine {
             }
           }
 
-          const nextX = Math.max(0.3, Math.min(GRID_COLS - 0.3, u.x + vx * clampedDt));
-          const nextY = Math.max(0.3, Math.min(GRID_ROWS - 0.3, u.y + vy * clampedDt));
+          const nextX = Math.max(0.3, Math.min(GRID_COLS - 0.3, u.x + vx * dt));
+          const nextY = Math.max(0.3, Math.min(GRID_ROWS - 0.3, u.y + vy * dt));
           const nc = Math.floor(nextX);
           const nr = Math.floor(nextY);
 
@@ -698,6 +792,23 @@ export class BattleEngine {
     this._checkWinLoss();
   }
 
+  /**
+   * Advances by one fixed tick. Kept for callers invoking step().
+   */
+  step() {
+    this.stepTick();
+  }
+
+  /**
+   * Runs the battle synchronously until completion and returns the summary.
+   */
+  runToCompletion(maxTicks = MAX_BATTLE_TICKS + 10) {
+    while (!this.finished && this.tick < maxTicks) {
+      this.stepTick();
+    }
+    return this.getSummary();
+  }
+
   _checkWinLoss() {
     const activeHan = this.units.filter(
       (u) => u.faction === FACTIONS.HAN && u.alive && !u.routed
@@ -710,9 +821,11 @@ export class BattleEngine {
       this._finishBattle(FACTIONS.HAN, 'ROUT');
     } else if (activeHan === 0) {
       this._finishBattle(FACTIONS.CHU, 'DEFEAT');
-    } else if (this.elapsed > 150) {
-      // Safety tie-breaker if stalemate occurs
-      this._finishBattle(activeHan >= activeChu ? FACTIONS.HAN : FACTIONS.CHU, activeHan >= activeChu ? 'ROUT' : 'DEFEAT');
+    } else if (this.tick > MAX_BATTLE_TICKS) {
+      this._finishBattle(
+        activeHan >= activeChu ? FACTIONS.HAN : FACTIONS.CHU,
+        activeHan >= activeChu ? 'ROUT' : 'DEFEAT'
+      );
     }
   }
 
@@ -740,6 +853,7 @@ export class BattleEngine {
     return {
       winner: this.winner,
       victoryReason: this.victoryReason,
+      ticks: this.tick,
       elapsed: this.elapsed,
       hanTotal: counts.hanTotal,
       hanSurvivors: counts.hanActive,
@@ -747,6 +861,7 @@ export class BattleEngine {
       chuTotal: counts.chuTotal,
       chuDefeated: counts.chuTotal - counts.chuActive,
       doctrineId: this.doctrine.id,
+      stratagemInputs: this.getInputLog(),
     };
   }
 }

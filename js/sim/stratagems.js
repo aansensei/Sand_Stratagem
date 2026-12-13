@@ -1,9 +1,6 @@
 /**
- * Han Xin Active Stratagems (Kế Sách Hàn Tín) logic module.
- * Handles:
- *  1. Feint at Chencang / Ám Độ Trần Thương (Decoy Banner)
- *  2. Four-Sided Ambush / Phục Binh Tứ Phía (Spring Ambush)
- *  3. Songs of Chu / Tứ Diện Sở Ca (Psychological Morale Drain)
+ * Han Xin Active Stratagems logic module.
+ * Handles Decoy Banner, Four-Sided Ambush, and Songs of Chu.
  */
 
 import { FACTIONS, STRATAGEMS, TERRAIN } from '../core/constants.js';
@@ -21,11 +18,20 @@ export class StratagemManager {
     };
     this.activeDecoy = null; // { x, y, remaining, duration, radius }
     this.ambushTimer = 0;
-    this.chuSongsWaves = []; // [{ x, y, elapsed, duration, radius }]
+    this.chuSongsWaves = []; // [{ x, y, prevElapsed, elapsed, duration, radius }]
   }
 
   canUse(id) {
     return Boolean(STRATAGEMS[id]) && !this.used[id];
+  }
+
+  /**
+   * Stores previous-tick wave elapsed times for render interpolation.
+   */
+  snapshotForRender() {
+    for (const wave of this.chuSongsWaves) {
+      wave.prevElapsed = wave.elapsed;
+    }
   }
 
   /**
@@ -69,7 +75,7 @@ export class StratagemManager {
         }
       }
 
-      // If player had no units on flanks/forests, still grant a shorter 3s surge to vanguard Han units
+      // If no units are on flanks or in forests, grant a shorter 3s surge to all living Han units
       if (buffedCount === 0) {
         for (const u of engine.units) {
           if (!u.alive || u.routed || u.faction !== FACTIONS.HAN) continue;
@@ -89,6 +95,7 @@ export class StratagemManager {
       this.chuSongsWaves.push({
         x: targetPos.x,
         y: targetPos.y,
+        prevElapsed: 0,
         elapsed: 0,
         duration: def.duration,
         radius: def.radius,

@@ -1,18 +1,21 @@
 /**
  * Carved Wooden/Jade Military Token & Stratagem Overlay Renderer (unitRenderer.js).
- * Draws Han (jade-cyan & gold) and Chu (vermilion & charcoal) tokens with line icons,
- * fluttering miniature banners, directional facing wedges, HP bars, glowing circular
- * Morale rings, Death Ground auras, and Fog-of-War `?` mystery tokens.
+ * Reads simulation state with render interpolation (alpha in [0, 1]) without mutating it.
  */
 
 import { FACTIONS, PALETTE, UNIT_STATS } from '../core/constants.js';
 import { drawIcon } from './icons.js';
 
-export function renderStratagemEffects(ctx, stratagems, metrics, time) {
+function lerpAngle(from, to, alpha) {
+  let diff = ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return from + diff * alpha;
+}
+
+export function renderStratagemEffects(ctx, stratagems, metrics, time, alpha = 1) {
   if (!stratagems) return;
   const { tileSize, offsetX, offsetY } = metrics;
 
-  // 1. Active Decoy Banner (Ám Độ Trần Thương)
+  // 1. Active Decoy Banner
   if (stratagems.activeDecoy) {
     const d = stratagems.activeDecoy;
     const cx = offsetX + d.x * tileSize;
@@ -20,7 +23,6 @@ export function renderStratagemEffects(ctx, stratagems, metrics, time) {
     const pulse = 0.75 + Math.sin(time * 6) * 0.25;
 
     ctx.save();
-    // Taunt radius ring
     ctx.strokeStyle = `rgba(212, 168, 67, ${0.42 * pulse})`;
     ctx.fillStyle = 'rgba(212, 168, 67, 0.08)';
     ctx.lineWidth = 2;
@@ -31,7 +33,6 @@ export function renderStratagemEffects(ctx, stratagems, metrics, time) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Phantom vanguard flag
     ctx.fillStyle = 'rgba(42, 143, 123, 0.85)';
     ctx.strokeStyle = PALETTE.hanAccent;
     ctx.lineWidth = 2;
@@ -44,17 +45,21 @@ export function renderStratagemEffects(ctx, stratagems, metrics, time) {
     ctx.restore();
   }
 
-  // 2. Songs of Chu expanding shockwaves (Tứ Diện Sở Ca)
+  // 2. Songs of Chu expanding shockwaves
   for (const wave of stratagems.chuSongsWaves) {
-    const progress = Math.min(1, wave.elapsed / wave.duration);
+    const elapsed =
+      wave.prevElapsed !== undefined
+        ? wave.prevElapsed + (wave.elapsed - wave.prevElapsed) * alpha
+        : wave.elapsed;
+    const progress = Math.min(1, elapsed / wave.duration);
     const cx = offsetX + wave.x * tileSize;
     const cy = offsetY + wave.y * tileSize;
     const radius = wave.radius * tileSize * (0.25 + 0.75 * progress);
-    const alpha = Math.max(0, 1 - progress);
+    const waveAlpha = Math.max(0, 1 - progress);
 
     ctx.save();
-    ctx.strokeStyle = `rgba(201, 76, 62, ${alpha * 0.85})`;
-    ctx.fillStyle = `rgba(201, 76, 62, ${alpha * 0.14})`;
+    ctx.strokeStyle = `rgba(201, 76, 62, ${waveAlpha * 0.85})`;
+    ctx.fillStyle = `rgba(201, 76, 62, ${waveAlpha * 0.14})`;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -65,21 +70,42 @@ export function renderStratagemEffects(ctx, stratagems, metrics, time) {
 }
 
 /**
- * Renders either live battle units or pre-battle deployment tokens.
+ * Renders either live battle units (interpolated between previous and current tick)
+ * or pre-battle deployment tokens.
  */
 export function renderUnits(ctx, units, metrics, time, options = {}) {
   const { tileSize, offsetX, offsetY } = metrics;
-  const { scouted = false, isPrepPhase = false, draggingUnitId = null } = options;
+  const {
+    scouted = false,
+    isPrepPhase = false,
+    draggingUnitId = null,
+    alpha = 1,
+  } = options;
+
+  const drawItems = [];
+  for (const u of units) {
+    if (u.alive === false || u.fled) continue;
+    const useInterp = !isPrepPhase && u.prevX !== undefined && u.prevY !== undefined;
+    const x = useInterp ? u.prevX + (u.x - u.prevX) * alpha : u.x;
+    const y = useInterp ? u.prevY + (u.y - u.prevY) * alpha : u.y;
+    const facing =
+      useInterp && u.prevFacing !== undefined
+        ? lerpAngle(u.prevFacing, u.facing, alpha)
+        : u.facing;
+    const animPhase =
+      useInterp && u.prevAnimPhase !== undefined
+        ? u.prevAnimPhase + (u.animPhase - u.prevAnimPhase) * alpha
+        : u.animPhase;
+    drawItems.push({ u, x, y, facing, animPhase });
+  }
 
   // Sort by Y so southern tokens overlap slightly over northern tokens
-  const sorted = units
-    .filter((u) => u.alive !== false && !u.fled)
-    .slice()
-    .sort((a, b) => a.y - b.y);
+  drawItems.sort((a, b) => a.y - b.y);
 
-  for (const u of sorted) {
-    const px = offsetX + u.x * tileSize;
-    const py = offsetY + u.y * tileSize;
+  for (const item of drawItems) {
+    const { u, x, y, facing, animPhase } = item;
+    const px = offsetX + x * tileSize;
+    const py = offsetY + y * tileSize;
 
     // During prep phase, mask hidden Chu units as `?` unless Scouted
     if (isPrepPhase && u.faction === FACTIONS.CHU && u.concealedInPrep && !scouted) {
@@ -87,7 +113,7 @@ export function renderUnits(ctx, units, metrics, time, options = {}) {
       continue;
     }
 
-    drawUnitToken(ctx, u, px, py, tileSize, time, u.id === draggingUnitId);
+    drawUnitToken(ctx, u, px, py, facing, animPhase, tileSize, time, u.id === draggingUnitId);
   }
 }
 
@@ -116,11 +142,11 @@ function drawFogMysteryToken(ctx, px, py, tileSize, time) {
   ctx.restore();
 }
 
-function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
+function drawUnitToken(ctx, u, px, py, facingVal, animPhaseVal, tileSize, time, isDragging) {
   const stats = UNIT_STATS[u.type];
   const r = tileSize * (stats.radius || 0.34);
   const isHan = u.faction === FACTIONS.HAN;
-  const bob = u.isMoving ? Math.sin(u.animPhase || time * 6) * 2.2 : 0;
+  const bob = u.isMoving ? Math.sin(animPhaseVal ?? time * 6) * 2.2 : 0;
   const cy = py + bob;
 
   ctx.save();
@@ -133,7 +159,7 @@ function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
     ctx.globalAlpha = 0.85;
   }
 
-  // Death Ground (Bối Thủy) golden aura
+  // Death Ground golden aura
   if (u.deathGround && !u.routed) {
     const glow = 0.55 + Math.sin(time * 5.5) * 0.25;
     ctx.save();
@@ -164,7 +190,7 @@ function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
   ctx.fill();
 
   // Directional facing wedge
-  const facing = u.facing ?? (isHan ? 0 : Math.PI);
+  const facing = facingVal ?? (isHan ? 0 : Math.PI);
   const tipX = px + Math.cos(facing) * (r + 5);
   const tipY = cy + Math.sin(facing) * (r + 5);
   ctx.fillStyle = isHan ? PALETTE.hanAccent : PALETTE.chuAccent;
@@ -192,7 +218,7 @@ function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Glowing circular Morale (Sĩ Khí) ring around outer perimeter
+  // Circular Morale ring around outer perimeter
   const moraleRatio = Math.max(0, Math.min(1, (u.morale ?? stats.morale) / (u.maxMorale || stats.morale)));
   const moraleColor =
     u.deathGround
@@ -212,7 +238,7 @@ function drawUnitToken(ctx, u, px, py, tileSize, time, isDragging) {
   // Unit type emblem
   drawIcon(ctx, u.type, px, cy, r * 1.35, u.hitFlash > 0 ? PALETTE.ink : '#f8ecd4');
 
-  // Fluttering miniature banner (dropped when routed!)
+  // Miniature banner (dropped when routed)
   if (!u.routed) {
     const bx = px + r * 0.72;
     const by = cy - r * 0.92;

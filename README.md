@@ -8,6 +8,7 @@ Written in vanilla JavaScript with **no runtime dependencies and no build step**
 
 ## Highlights
 
+- **Deterministic simulation.** A fixed 30 Hz step and tick-logged stratagem inputs make the same setup end the same way, at any frame rate.
 - **Seeded enemy AI.** A seed such as `CHU-7492` reproduces the same doctrine, army and placement, so a scenario can be replayed.
 - **Utility-based deployment.** Every legal tile is scored, then one is sampled from the best five, so the defense stays coherent without being memorizable.
 - **Morale, not only hit points.** Flanking, losses and breached gates break units, and a rout can spread to its neighbours.
@@ -25,6 +26,14 @@ python -m http.server 8080
 ```
 
 Open `http://localhost:8080`. `npx serve .` works too.
+
+## Tests
+
+```bash
+node --test
+```
+
+Covers determinism, combat rules, stratagems and the battle HUD. Tested with Node 24.
 
 ## Gameplay
 
@@ -73,25 +82,27 @@ The scout report is derived from the finished placement, so the intelligence you
 index.html
 css/style.css
 js/
-  main.js        state machine, input, UI
+  main.js        state machine, input, fixed-step loop
   core/          constants, i18n, seeded RNG
   data/          campaign maps and skirmish generator
   ai/            doctrine, composition, deployment
-  sim/           battle engine and stratagems
+  sim/           30 Hz battle engine, stratagems, scenario runner
+  ui/            battle HUD
   render/        board, units, effects, icons
   audio/         synthesized sound
+tests/           node --test suite
 ```
 
 The simulation in `sim/` has no DOM or canvas code and reports to the rest of the game through event listeners, so it can run headless under Node.
 
 ## Roadmap
 
-- [ ] Fixed time step, so that the same inputs always give the same battle
-- [ ] Automated tests for the simulation and AI
+- [x] Fixed time step, so that the same inputs always give the same battle
+- [x] Automated tests for the simulation
 - [ ] Original art set, logo and favicons
 - [ ] WebGL sand table
 - [ ] Daily challenge with replays and a leaderboard on Cloudflare Workers and D1
 
 ## Known limitations
 
-The AI setup is reproducible from the seed, but the battle itself currently advances by frame time and can end differently on different machines.
+Recalling a placed unit needs a right click, so it does not work on touch screens yet.

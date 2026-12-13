@@ -7,6 +7,10 @@ export const GRID_COLS = 14;
 export const GRID_ROWS = 9;
 export const HAN_DEPLOY_MAX_COL = 5; // Columns 0..5 for Han deployment
 
+export const SIM_TICK_RATE = 30;
+export const SIM_FIXED_DT = 1 / SIM_TICK_RATE;
+export const MAX_BATTLE_TICKS = 150 * SIM_TICK_RATE;
+
 export const GAME_STATES = Object.freeze({
   MENU: 'MENU',
   LOGISTICS: 'LOGISTICS',

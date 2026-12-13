@@ -1,11 +1,8 @@
 /**
  * Main Entry Point & Game State Machine (main.js).
- * Coordinates:
- *  - State machine: MENU -> LOGISTICS -> DEPLOYMENT -> BATTLE -> RESULT
- *  - Dynamic Seeded Chu AI (Doctrine + Composer + Utility Deployer)
- *  - Drag-and-drop & click-to-place deployment with live terrain & Death Ground preview
- *  - 60fps Canvas rendering with devicePixelRatio scaling & object-pooled VFX
- *  - Live VI / EN language switching without resetting battle state
+ * Coordinates state transitions (MENU -> LOGISTICS -> DEPLOYMENT -> BATTLE -> RESULT),
+ * fixed 30 Hz battle stepping with render interpolation, stable DOM updates,
+ * and live VI / EN language switching.
  */
 
 import {
@@ -16,6 +13,7 @@ import {
   HAN_DEPLOY_MAX_COL,
   PALETTE,
   SIEGE_CONSTANTS,
+  SIM_FIXED_DT,
   STRATAGEMS,
   TERRAIN,
   TERRAIN_CONFIG,
@@ -24,17 +22,19 @@ import {
   UNIT_TYPES,
 } from './core/constants.js';
 import { i18n, t } from './core/i18n.js';
-import { createSeedCode, SeededRNG } from './core/rng.js';
-import { buildStageInstance, STAGES } from './data/stages.js';
-import { DOCTRINES, selectDoctrineForStage } from './ai/aiDoctrine.js';
-import { composeEnemyArmy } from './ai/aiComposer.js';
-import { deployEnemyArmy } from './ai/aiDeployer.js';
+import { createSeedCode } from './core/rng.js';
+import { STAGES } from './data/stages.js';
+import { DOCTRINES } from './ai/aiDoctrine.js';
 import { BattleEngine, isDeathGroundTile } from './sim/battleEngine.js';
+import { buildScenario } from './sim/scenario.js';
 import { computeBoardMetrics, renderBoard } from './render/boardRenderer.js';
 import { renderStratagemEffects, renderUnits } from './render/unitRenderer.js';
 import { FxPool } from './render/fxPool.js';
 import { soundEngine } from './audio/soundEngine.js';
 import { iconSvg } from './render/icons.js';
+import { BattleHud } from './ui/battleHud.js';
+
+const MAX_SIM_STEPS_PER_FRAME = 6;
 
 class WarTableApp {
   constructor() {
@@ -44,23 +44,25 @@ class WarTableApp {
 
     this.stage = null;
     this.doctrine = null;
-    this.chuPlan = null; // { placements, scoutHintKey, focusFlank, roster }
+    this.chuPlan = null;
     this.scouted = false;
     this.besiegeDays = 0;
 
     // Player recruited counts & deployments
     this.recruited = this._emptyCounts();
-    this.hanDeployments = []; // [{ id, faction, type, col, row }]
+    this.hanDeployments = [];
     this.selectedReserveType = UNIT_TYPES.INFANTRY;
     this.draggingUnit = null;
     this.nextHanId = 1;
 
-    // Live Battle
+    // Live Battle & fixed-step accumulator
     this.engine = null;
     this.battlePaused = false;
     this.battleSpeed = 1;
     this.activeStratagem = null;
     this.lastResult = null;
+    this.simAccumulator = 0;
+    this.renderAlpha = 1;
 
     // Canvas & Loop
     this.canvas = document.getElementById('war-canvas');
@@ -70,6 +72,24 @@ class WarTableApp {
     this.hoverTile = null;
     this.time = 0;
     this.lastFrameTs = 0;
+
+    this.battleHud = new BattleHud(
+      {
+        hanCount: document.getElementById('battle-han-count'),
+        chuCount: document.getElementById('battle-chu-count'),
+        gateHp: document.getElementById('battle-gate-hp'),
+        pauseBtn: document.getElementById('btn-pause'),
+        speed1Btn: document.getElementById('btn-speed-1x'),
+        speed2Btn: document.getElementById('btn-speed-2x'),
+        targetingBanner: document.getElementById('targeting-banner'),
+        stratagemList: document.getElementById('stratagem-list'),
+      },
+      {
+        translate: t,
+        renderIcon: iconSvg,
+        onStratagemClick: (id) => this._onStratagemButtonClick(id),
+      }
+    );
 
     this._bindDOM();
     this._renderStageMenu();
@@ -234,6 +254,22 @@ class WarTableApp {
     });
   }
 
+  _onStratagemButtonClick(id) {
+    if (!this.engine || this.engine.finished) return;
+    if (!this.engine.stratagems.canUse(id)) return;
+    const def = STRATAGEMS[id];
+    if (!def) return;
+
+    if (!def.requiresTarget) {
+      this.engine.activateStratagem(def.id, null);
+      this.activeStratagem = null;
+      this._updateBattleUI();
+    } else {
+      this.activeStratagem = this.activeStratagem === def.id ? null : def.id;
+      this._updateBattleUI();
+    }
+  }
+
   _onLanguageChanged() {
     this._renderStageMenu();
     this._syncHeaderTexts();
@@ -273,18 +309,11 @@ class WarTableApp {
   _startStage(stageId, seed) {
     this.stageId = stageId;
     this.seed = seed;
-    const rng = new SeededRNG(seed);
 
-    this.stage = buildStageInstance(stageId, rng);
-    this.doctrine = selectDoctrineForStage(this.stage, rng.fork('doctrine'));
-    const composed = composeEnemyArmy(this.stage.enemyBudget, this.doctrine, rng.fork('composer'));
-    const deployed = deployEnemyArmy(this.stage, composed.roster, this.doctrine, rng.fork('deployer'));
-
-    this.chuPlan = {
-      ...deployed,
-      roster: composed.roster,
-      spentGold: composed.spentGold,
-    };
+    const scenario = buildScenario(stageId, seed);
+    this.stage = scenario.stage;
+    this.doctrine = scenario.doctrine;
+    this.chuPlan = scenario.chuPlan;
 
     this.scouted = false;
     this.besiegeDays = 0;
@@ -293,9 +322,10 @@ class WarTableApp {
     this.engine = null;
     this.activeStratagem = null;
     this.lastResult = null;
+    this.simAccumulator = 0;
+    this.renderAlpha = 1;
     this.fx.reset();
 
-    // Provide a sensible starter army suggestion so players can tweak or deploy immediately
     this._seedDefaultStarterRoster();
     this._applyBesiegePreviewToGates();
     this._setState(GAME_STATES.LOGISTICS);
@@ -303,7 +333,6 @@ class WarTableApp {
   }
 
   _seedDefaultStarterRoster() {
-    // Draft 2 Infantry, 1 Archer, 1 Siege Ram if budget allows
     const starter = [
       UNIT_TYPES.INFANTRY,
       UNIT_TYPES.INFANTRY,
@@ -524,7 +553,6 @@ class WarTableApp {
     }
     this.hanDeployments = kept;
 
-    // Pick first available reserve type
     const remaining = this._getReserveCounts();
     const firstAvail = UNIT_ORDER.find((type) => remaining[type] > 0);
     if (firstAvail) this.selectedReserveType = firstAvail;
@@ -690,6 +718,8 @@ class WarTableApp {
     this.battlePaused = false;
     this.battleSpeed = 1;
     this.activeStratagem = null;
+    this.simAccumulator = 0;
+    this.renderAlpha = 1;
 
     const starving = this._getRemainingProvisions() < 0;
 
@@ -700,6 +730,7 @@ class WarTableApp {
       doctrine: this.doctrine,
       besiegeDays: this.besiegeDays,
       starving,
+      seed: this.seed,
       listeners: {
         arrow: ({ fromX, fromY, toX, toY, faction }) => {
           this.fx.spawnArrow(fromX, fromY, toX, toY, faction);
@@ -732,6 +763,8 @@ class WarTableApp {
         },
         battleEnd: (summary) => {
           this.lastResult = summary;
+          this.activeStratagem = null;
+          this._updateBattleUI();
           this._setState(GAME_STATES.RESULT);
           this._renderResultModal(summary);
           soundEngine.playGong();
@@ -746,68 +779,12 @@ class WarTableApp {
 
   _updateBattleUI() {
     if (!this.engine) return;
-    const counts = this.engine.getLiveCounts();
-    document.getElementById('battle-han-count').textContent = `${counts.hanActive} / ${counts.hanTotal}`;
-    document.getElementById('battle-chu-count').textContent = `${counts.chuActive} / ${counts.chuTotal}`;
-
-    const gates = this.engine.stage.gates;
-    const gateEl = document.getElementById('battle-gate-hp');
-    if (gates.length === 0 || gates.some((g) => g.breached)) {
-      gateEl.textContent = t('battle.gate_breached');
-    } else {
-      const lowest = gates.reduce((min, g) => Math.min(min, g.hp), Infinity);
-      gateEl.textContent = `${Math.ceil(lowest)} HP`;
-    }
-
-    const pauseBtn = document.getElementById('btn-pause');
-    pauseBtn.textContent = t(this.battlePaused ? 'battle.resume' : 'battle.pause');
-    pauseBtn.classList.toggle('active', this.battlePaused);
-    document.getElementById('btn-speed-1x').classList.toggle('active', !this.battlePaused && this.battleSpeed === 1);
-    document.getElementById('btn-speed-2x').classList.toggle('active', !this.battlePaused && this.battleSpeed === 2);
-
-    // Targeting banner
-    const targetBanner = document.getElementById('targeting-banner');
-    if (this.activeStratagem) {
-      targetBanner.classList.remove('hidden');
-      targetBanner.textContent = t('battle.stratagem_target', {
-        name: t(STRATAGEMS[this.activeStratagem].nameKey),
-      });
-    } else {
-      targetBanner.classList.add('hidden');
-    }
-
-    // Stratagem cards
-    const list = document.getElementById('stratagem-list');
-    list.innerHTML = '';
-    for (const def of Object.values(STRATAGEMS)) {
-      const used = !this.engine.stratagems.canUse(def.id);
-      const isTargeting = this.activeStratagem === def.id;
-      const card = document.createElement('button');
-      card.className = `stratagem-card ${isTargeting ? 'active-target' : ''}`;
-      card.disabled = used || this.engine.finished;
-      card.innerHTML = `
-        <div class="stratagem-seal" style="background:${def.color}">${iconSvg(def.id)}</div>
-        <div style="flex:1">
-          <div class="stratagem-head">
-            <strong>${t(def.nameKey)}</strong>
-            <span class="stratagem-status">${t(used ? 'battle.stratagem_used' : 'battle.stratagem_ready')}</span>
-          </div>
-          <p>${t(def.descKey)}</p>
-        </div>
-      `;
-      card.addEventListener('click', () => {
-        if (used) return;
-        if (!def.requiresTarget) {
-          this.engine.stratagems.activate(def.id, null, this.engine);
-          this.activeStratagem = null;
-          this._updateBattleUI();
-        } else {
-          this.activeStratagem = isTargeting ? null : def.id;
-          this._updateBattleUI();
-        }
-      });
-      list.appendChild(card);
-    }
+    this.battleHud.sync({
+      engine: this.engine,
+      battlePaused: this.battlePaused,
+      battleSpeed: this.battleSpeed,
+      activeStratagem: this.activeStratagem,
+    });
   }
 
   _computeRankKey(summary) {
@@ -900,10 +877,9 @@ class WarTableApp {
         this._placeReserveAt(tile.col, tile.row);
       }
     } else if (this.state === GAME_STATES.BATTLE && this.activeStratagem && this.engine) {
-      const ok = this.engine.stratagems.activate(
+      const ok = this.engine.activateStratagem(
         this.activeStratagem,
-        { x: tile.col + 0.5, y: tile.row + 0.5 },
-        this.engine
+        { x: tile.col + 0.5, y: tile.row + 0.5 }
       );
       if (ok) {
         this.activeStratagem = null;
@@ -989,19 +965,28 @@ class WarTableApp {
   }
 
   _loop(ts) {
-    const rawDt = this.lastFrameTs ? Math.min(0.05, (ts - this.lastFrameTs) / 1000) : 0.016;
+    const rawDt = this.lastFrameTs ? Math.min(0.1, Math.max(0, (ts - this.lastFrameTs) / 1000)) : 0;
     this.lastFrameTs = ts;
     this.time += rawDt;
 
     if (this.state === GAME_STATES.BATTLE && this.engine && !this.engine.finished && !this.battlePaused) {
-      const simDt = rawDt * this.battleSpeed;
-      const steps = this.battleSpeed > 1 ? 2 : 1;
-      for (let i = 0; i < steps; i++) {
-        this.engine.step(simDt / steps);
+      const simDelta = rawDt * this.battleSpeed;
+      this.simAccumulator = Math.min(
+        this.simAccumulator + simDelta,
+        SIM_FIXED_DT * MAX_SIM_STEPS_PER_FRAME
+      );
+      while (this.simAccumulator >= SIM_FIXED_DT && !this.engine.finished) {
+        this.engine.stepTick();
+        this.simAccumulator -= SIM_FIXED_DT;
       }
-      this.fx.update(simDt);
+      this.renderAlpha = this.engine.finished ? 1 : this.simAccumulator / SIM_FIXED_DT;
+      this.fx.update(simDelta);
       this._updateBattleUI();
     } else {
+      if (this.state !== GAME_STATES.BATTLE) {
+        this.simAccumulator = 0;
+        this.renderAlpha = 1;
+      }
       this.fx.update(rawDt);
     }
 
@@ -1037,10 +1022,12 @@ class WarTableApp {
     });
 
     if (this.state === GAME_STATES.BATTLE || this.state === GAME_STATES.RESULT) {
-      renderStratagemEffects(ctx, this.engine.stratagems, this.metrics, this.time);
+      const alpha = this.state === GAME_STATES.RESULT ? 1 : this.renderAlpha;
+      renderStratagemEffects(ctx, this.engine.stratagems, this.metrics, this.time, alpha);
       renderUnits(ctx, this.engine.units, this.metrics, this.time, {
         scouted: true,
         isPrepPhase: false,
+        alpha,
       });
     } else {
       const prepChuUnits = this.chuPlan.placements.map((p) => ({
