@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Binh Tiên Sa Bàn (兵仙沙盤)</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Persistent Top HUD -->
+    <header class="top-hud">
+      <div class="hud-left">
+        <div class="brand-seal">兵</div>
+        <div class="brand-text">
+          <span class="brand-title" data-i18n="game.title">Binh Tiên Sa Bàn</span>
+          <span class="brand-hanzi" data-i18n="game.hanzi">兵仙沙盤</span>
+        </div>
+        <span id="phase-badge" class="phase-badge" data-i18n="hud.phase.MENU">Sa Bàn Chính</span>
+      </div>
+
+      <div class="hud-right">
+        <div id="seed-box" class="seed-box hidden">
+          <span class="seed-label" data-i18n="hud.seed">Thế Trận</span>
+          <code id="seed-value" class="seed-code">CHU-7492</code>
+          <button id="btn-new-seed" class="btn btn-sm btn-outline" data-i18n="hud.new_seed">Đổi Thế Trận</button>
+        </div>
+
+        <button id="btn-audio" class="btn btn-sm btn-ghost" data-i18n="menu.audio_on">Âm Thanh: Bật</button>
+
+        <button class="lang-toggle" data-lang-toggle aria-label="Toggle Vietnamese / English">
+          <span class="lang-vi active">VI</span>
+          <span class="lang-sep">|</span>
+          <span class="lang-en">EN</span>
+        </button>
+
+        <button id="btn-top-menu" class="btn btn-sm btn-ghost hidden" data-i18n="hud.menu_btn">Về Sa Bàn</button>
+      </div>
+    </header>
+
+    <!-- Main Menu View -->
+    <section id="menu-view" class="menu-view">
+      <div class="menu-scroll-card">
+        <div class="menu-header">
+          <div class="menu-crest">兵仙沙盤</div>
+          <h1 data-i18n="game.title">Binh Tiên Sa Bàn</h1>
+          <p class="menu-subtitle" data-i18n="game.subtitle">Sa Bàn Hán Sở Tranh Hùng</p>
+          <p class="menu-era" data-i18n="game.era">206 – 202 TCN • Hoài Âm Hầu Hàn Tín</p>
+          <p class="menu-tagline" data-i18n="game.tagline"></p>
+
+          <div class="menu-toolbar">
+            <button class="lang-toggle" data-lang-toggle aria-label="Toggle Vietnamese / English">
+              <span class="lang-vi active">VI</span>
+              <span class="lang-sep">|</span>
+              <span class="lang-en">EN</span>
+            </button>
+            <button id="btn-open-guide" class="btn btn-outline" data-i18n="menu.how_to_play">Binh Pháp Nhập Môn</button>
+          </div>
+        </div>
+
+        <h2 class="section-heading" data-i18n="menu.select_campaign">Chọn Chiến Dịch & Sa Bàn</h2>
+        <div id="stage-cards" class="stage-grid"></div>
+      </div>
+    </section>
+
+    <!-- Active War Table Workspace (Logistics / Deployment / Battle / Result) -->
+    <main id="workspace-view" class="workspace-view hidden">
+      <div class="board-column">
+        <div class="board-header">
+          <div class="stage-banner">
+            <strong id="stage-title-bar"></strong>
+            <span id="stage-sub-bar" class="muted"></span>
+          </div>
+          <div id="targeting-banner" class="targeting-banner hidden"></div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="war-canvas"></canvas>
+        </div>
+
+        <div id="hover-inspector" class="hover-inspector">
+          <span data-i18n="deploy.hover_prompt"></span>
+        </div>
+      </div>
+
+      <aside class="side-panel">
+        <!-- Phase 1: Logistics Panel -->
+        <div id="panel-logistics" class="phase-panel hidden">
+          <h2 class="panel-title" data-i18n="logistics.title"></h2>
+          <p id="logistics-brief" class="stage-brief"></p>
+
+          <div class="resource-strip">
+            <div class="resource-pill gold">
+              <span data-i18n="hud.gold"></span>
+              <strong id="res-gold">0</strong>
+            </div>
+            <div class="resource-pill provisions" id="res-prov-pill">
+              <span data-i18n="hud.provisions"></span>
+              <strong id="res-provisions">0</strong>
+            </div>
+            <div class="resource-pill units">
+              <span data-i18n="hud.army_count"></span>
+              <strong id="res-army-count">0</strong>
+            </div>
+          </div>
+
+          <div class="scout-box">
+            <div class="scout-box-title" data-i18n="logistics.scout_report_title"></div>
+            <p id="scout-intel-text" class="scout-intel-text"></p>
+            <button id="btn-scout" class="btn btn-sm btn-gold-outline"></button>
+          </div>
+
+          <div class="sub-heading-row">
+            <h3 data-i18n="logistics.recruit_title"></h3>
+            <button id="btn-reset-army" class="btn-link" data-i18n="logistics.reset_army"></button>
+          </div>
+          <div id="recruit-list" class="recruit-list"></div>
+
+          <div class="siege-box">
+            <div class="sub-heading-row">
+              <h3 data-i18n="logistics.besiege_label"></h3>
+              <strong id="besiege-days-label">0</strong>
+            </div>
+            <div id="besiege-buttons" class="day-btn-group">
+              <button class="day-btn active" data-days="0">0</button>
+              <button class="day-btn" data-days="1">1</button>
+              <button class="day-btn" data-days="2">2</button>
+              <button class="day-btn" data-days="3">3</button>
+            </div>
+            <p id="besiege-effect-text" class="small-note"></p>
+            <p id="starving-warning" class="warning-note hidden" data-i18n="logistics.starving_warn"></p>
+          </div>
+
+          <div class="panel-footer">
+            <button id="btn-to-deploy" class="btn btn-primary btn-block" data-i18n="logistics.proceed_deploy"></button>
+          </div>
+        </div>
+
+        <!-- Phase 2: Deployment Panel -->
+        <div id="panel-deployment" class="phase-panel hidden">
+          <h2 class="panel-title" data-i18n="deploy.title"></h2>
+          <p class="small-note" data-i18n="deploy.instructions"></p>
+
+          <div class="scout-box compact">
+            <div class="scout-box-title" data-i18n="logistics.scout_report_title"></div>
+            <p id="deploy-scout-text" class="scout-intel-text"></p>
+          </div>
+
+          <h3 class="sub-heading" data-i18n="deploy.reserves"></h3>
+          <div id="reserve-tray" class="reserve-tray"></div>
+
+          <div class="deploy-actions">
+            <button id="btn-auto-deploy" class="btn btn-sm btn-outline" data-i18n="deploy.auto_deploy"></button>
+            <button id="btn-clear-deploy" class="btn btn-sm btn-ghost" data-i18n="deploy.clear_deploy"></button>
+          </div>
+
+          <div class="panel-footer stack">
+            <button id="btn-start-battle" class="btn btn-crimson btn-block" data-i18n="deploy.start_battle"></button>
+            <button id="btn-back-logistics" class="btn btn-ghost btn-block" data-i18n="deploy.back_logistics"></button>
+          </div>
+        </div>
+
+        <!-- Phase 3: Real-Time Battle Panel -->
+        <div id="panel-battle" class="phase-panel hidden">
+          <div class="battle-scoreboard">
+            <div class="score-col han">
+              <span data-i18n="battle.han_forces"></span>
+              <strong id="battle-han-count">0 / 0</strong>
+            </div>
+            <div class="score-col gate">
+              <span data-i18n="battle.gate_status"></span>
+              <strong id="battle-gate-hp">—</strong>
+            </div>
+            <div class="score-col chu">
+              <span data-i18n="battle.chu_forces"></span>
+              <strong id="battle-chu-count">0 / 0</strong>
+            </div>
+          </div>
+
+          <div class="speed-bar">
+            <span class="small-label" data-i18n="battle.controls"></span>
+            <div class="speed-buttons">
+              <button id="btn-pause" class="btn btn-sm btn-outline" data-i18n="battle.pause"></button>
+              <button id="btn-speed-1x" class="btn btn-sm btn-outline active" data-i18n="battle.speed_1x"></button>
+              <button id="btn-speed-2x" class="btn btn-sm btn-outline" data-i18n="battle.speed_2x"></button>
+            </div>
+          </div>
+
+          <h3 class="sub-heading" data-i18n="battle.stratagems"></h3>
+          <div id="stratagem-list" class="stratagem-list"></div>
+
+          <div class="panel-footer">
+            <button id="btn-retreat" class="btn btn-ghost btn-block" data-i18n="battle.retreat"></button>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- How-to-Play Modal -->
+    <div id="guide-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <h2 data-i18n="menu.guide_title"></h2>
+        <div class="guide-body">
+          <p data-i18n="menu.guide_1"></p>
+          <p data-i18n="menu.guide_2"></p>
+          <p data-i18n="menu.guide_3"></p>
+        </div>
+        <button id="btn-close-guide" class="btn btn-primary" data-i18n="menu.close"></button>
+      </div>
+    </div>
+
+    <!-- After-Action Report Modal -->
+    <div id="result-modal" class="modal-backdrop hidden">
+      <div class="modal-card result-card">
+        <div id="result-banner" class="result-banner"></div>
+        <p id="result-reason" class="result-reason"></p>
+
+        <div class="rank-seal-box">
+          <span class="rank-label" data-i18n="result.rank_label"></span>
+          <strong id="result-rank" class="rank-value"></strong>
+        </div>
+
+        <div class="doctrine-reveal-box">
+          <span class="doctrine-reveal-label" data-i18n="result.doctrine_revealed"></span>
+          <strong id="result-doctrine-name"></strong>
+          <p id="result-doctrine-desc" class="small-note"></p>
+        </div>
+
+        <div id="result-stats" class="result-stats-grid"></div>
+
+        <div class="result-actions">
+          <button id="btn-replay-same" class="btn btn-outline" data-i18n="result.replay_same"></button>
+          <button id="btn-replay-new" class="btn btn-gold-outline" data-i18n="result.replay_new"></button>
+          <button id="btn-next-stage" class="btn btn-primary" data-i18n="result.next_stage"></button>
+          <button id="btn-result-menu" class="btn btn-ghost" data-i18n="result.back_menu"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
