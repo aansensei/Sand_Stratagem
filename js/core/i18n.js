@@ -4,12 +4,12 @@
  * and notifies subscribers (Canvas HUD, active modals, floating combat text) without reset.
  */
 
-const STORAGE_KEY = 'binh_tien_sa_ban_lang';
+const STORAGE_KEY = 'sand_stratagem_lang';
 
 export const DICTIONARY = {
   vi: {
-    'game.title': 'Binh Tiên Sa Bàn',
-    'game.hanzi': '兵仙沙盤',
+    'game.title': 'Sand Stratagem',
+    'game.hanzi': '沙盤奇謀',
     'game.subtitle': 'Sa Bàn Hán Sở Tranh Hùng',
     'game.era': '206 – 202 TCN • Hoài Âm Hầu Hàn Tín',
     'game.tagline': 'Điểm binh cân lương, bày binh bố trận, tung kỳ kế phá thành Sở trên sa bàn cổ.',
@@ -191,8 +191,8 @@ export const DICTIONARY = {
   },
 
   en: {
-    'game.title': 'The War Table of Han Xin',
-    'game.hanzi': '兵仙沙盤',
+    'game.title': 'Sand Stratagem',
+    'game.hanzi': '沙盤奇謀',
     'game.subtitle': 'Chu–Han Tactical Siege',
     'game.era': '206 – 202 BCE • Marquis of Huaiyin',
     'game.tagline': 'Weigh gold and rations, read the terrain, and unleash Han Xin’s stratagems across the ancient war table.',

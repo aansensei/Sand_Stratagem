@@ -1,4 +1,4 @@
-# Binh Tiên Sa Bàn (兵仙沙盤): The War Table of Han Xin
+# Sand Stratagem (沙盤奇謀)
 
 **VI:** Game chiến thuật công thành & hậu cần tự động lấy bối cảnh Hán–Sở Tranh Hùng (206–202 TCN), xây dựng bằng HTML5 Canvas 2D thuần, ES Modules và Web Audio API.  
 **EN:** A Chu–Han Contention (206–202 BCE) tactical siege, logistics, and auto-battler built with pure HTML5 Canvas 2D, Vanilla JS ES Modules, and procedural Web Audio API.
