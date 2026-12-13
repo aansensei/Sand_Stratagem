@@ -114,10 +114,8 @@ class FakeDocument {
   }
 }
 
-/**
- * Models browser click synthesis: a click fires on a button only if the mousedown target
- * is still connected to the document and matches the mouseup target.
- */
+// Models browser click synthesis: a click fires on a button only if the mousedown target
+// is still connected to the document and matches the mouseup target.
 function simulateDelayedMouseClick(getTargetAtPointer, betweenFramesFn) {
   const downTarget = getTargetAtPointer();
   betweenFramesFn();

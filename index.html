@@ -1,241 +1,354 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sand Stratagem</title>
-  <link rel="stylesheet" href="./css/style.css" />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141110">
+<title>Sand Stratagem</title>
+<link rel="icon" href="assets/icons/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="assets/icons/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png">
+<link rel="manifest" href="assets/icons/site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@500;700;800&family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <!-- Persistent Top HUD -->
-    <header class="top-hud">
-      <div class="hud-left">
-        <div class="brand-seal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22 V3 L19 6 L15 9 L19 12 L6 13"/></svg></div>
-        <div class="brand-text">
-          <span class="brand-title" data-i18n="game.title">Sand Stratagem</span>
-        </div>
-        <span id="phase-badge" class="phase-badge" data-i18n="hud.phase.MENU">Sa Bàn Chính</span>
-      </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="rough" x="-10%" y="-60%" width="120%" height="220%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.09 0.5" numOctaves="3" seed="7"/>
+      <feDisplacementMap in="SourceGraphic" scale="6"/>
+    </filter>
+    <symbol id="brush" viewBox="0 0 500 30" preserveAspectRatio="none">
+      <g fill="#141110" filter="url(#rough)">
+        <path d="M6 17 C10 9 26 8 44 11 C150 17 300 9 430 12 C452 12 470 13 496 11 C468 17 440 18 408 18 C290 17 160 24 50 21 C28 22 10 22 6 17 Z"/>
+        <path d="M300 21 C360 19 420 21 470 18 L468 20 C420 24 360 22 300 23 Z" opacity=".55"/>
+      </g>
+    </symbol>
+    <symbol id="seal" viewBox="0 0 32 32">
+      <g filter="url(#rough)">
+        <path d="M3 4 L29 3 L28 29 L4 28 Z" fill="#b83025"/>
+        <path d="M8 9 H23 V13 H12 V24 H8 Z M24 24 H16 V17 H20 V20 H24 Z" fill="#e9dfc9"/>
+      </g>
+    </symbol>
+    <symbol id="smear" viewBox="0 0 470 56" preserveAspectRatio="none">
+      <g fill="#141110" filter="url(#rough)">
+        <path d="M14 14 C60 6 190 10 300 8 C350 7 392 12 420 16 L372 20 L456 27 L398 31 L438 40 C380 46 300 44 220 47 C140 50 66 49 22 44 C34 36 6 32 16 26 C4 22 18 18 14 14 Z"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
 
-      <div class="hud-right">
-        <div id="seed-box" class="seed-box hidden">
-          <span class="seed-label" data-i18n="hud.seed">Thế Trận</span>
-          <code id="seed-value" class="seed-code">CHU-7492</code>
-          <button id="btn-new-seed" class="btn btn-sm btn-outline" data-i18n="hud.new_seed">Đổi Thế Trận</button>
-        </div>
+<canvas id="bg-canvas" aria-hidden="true"></canvas>
 
-        <button id="btn-audio" class="btn btn-sm btn-ghost" data-i18n="menu.audio_on">Âm Thanh: Bật</button>
-
-        <button class="lang-toggle" data-lang-toggle aria-label="Toggle Vietnamese / English">
-          <span class="lang-vi active">VI</span>
-          <span class="lang-sep">|</span>
-          <span class="lang-en">EN</span>
+<div id="app">
+  <section class="screen active" data-screen="menu">
+    <div class="menu-mist"></div>
+    <div class="menu-shade"></div>
+    <main class="menu-main">
+      <header>
+        <h1 class="brand-lockup">
+          <svg class="brand-pennant" viewBox="0 0 64 68" aria-hidden="true">
+            <path d="M18 62 C18.5 45 19 26 20.5 8 C21.2 8 22.4 9.5 22.6 11 C21.8 26 21.6 45 21.5 62 Z" fill="#141110"/>
+            <path d="M21 12 C32 10.5 44 12.5 56 15.2 C50 19 46 21.5 42 23.6 C47 26 51 28.5 55 31 C43 31.6 32 30 21 29 Z" fill="#141110"/>
+            <path d="M21 14.8 C29 14.2 39 15.4 48 17.2 C43.5 19.6 40.6 21.2 38 22.8 C42 24.4 45 26 47.5 27.8 C38.5 28 29 27 21 26.4 Z" fill="#b83025"/>
+            <circle cx="21" cy="8" r="3" fill="#b8902f" stroke="#141110" stroke-width="1.2"/>
+            <path d="M5 61 C17 54 31 52 43 56 C50 58 56 57 61 54.5 C57 60 50 62.5 42 60.5 C30 57.5 19 58.5 6.5 64 Z" fill="#141110"/>
+          </svg>
+          <span class="brand-sand">Sand</span>
+          <span class="brand-stratagem">Stratagem</span>
+          <svg class="brand-stroke" aria-hidden="true"><use href="#brush"/></svg>
+        </h1>
+        <p class="brand-tagline">
+          <svg aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span data-i18n="game.subtitle"></span>
+        </p>
+      </header>
+      <nav class="menu-nav">
+        <button class="menu-item on" data-go="campaign" data-desc="menu.campaign_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.campaign"></span>
         </button>
+        <button class="menu-item" data-go="skirmish" data-desc="menu.skirmish_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.skirmish"></span>
+          <small id="menu-seed"></small>
+        </button>
+        <button class="menu-item" data-go="guide" data-desc="menu.guide_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.guide"></span>
+        </button>
+        <button class="menu-item" data-go="settings" data-desc="menu.settings_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.settings"></span>
+        </button>
+      </nav>
+    </main>
+    <footer class="menu-footer">
+      <p class="menu-desc" id="menu-desc" data-i18n="menu.campaign_desc"></p>
+      <div class="key-hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="menu.hint_choose"></span></span>
+        <span><kbd>Enter</kbd><span data-i18n="menu.hint_confirm"></span></span>
+        <span><kbd>Esc</kbd><span data-i18n="common.back"></span></span>
+      </div>
+    </footer>
+  </section>
 
-        <button id="btn-top-menu" class="btn btn-sm btn-ghost hidden" data-i18n="hud.menu_btn">Về Sa Bàn</button>
+  <section class="screen" data-screen="campaign">
+    <header class="topbar">
+      <button class="back-btn">← <span data-i18n="common.back"></span></button>
+      <h2 class="topbar-title" data-i18n="campaign.title"></h2>
+    </header>
+    <div class="sheet-stage">
+      <div class="handscroll" id="stage-cards"></div>
+    </div>
+  </section>
+
+  <section class="screen" data-screen="skirmish">
+    <header class="topbar">
+      <button class="back-btn">← <span data-i18n="common.back"></span></button>
+      <h2 class="topbar-title" data-i18n="menu.skirmish"></h2>
+    </header>
+    <div class="sheet-stage">
+      <div class="ink-sheet">
+        <label for="seed-input" class="section-label" data-i18n="skirmish.seed_label"></label>
+        <div class="seed-row">
+          <input id="seed-input" class="ink-input" type="text" maxlength="12" autocomplete="off" spellcheck="false">
+          <button class="ink-btn" id="btn-reroll" data-i18n="hud.new_seed"></button>
+        </div>
+        <p class="reason-note" id="seed-error" role="alert"></p>
+        <canvas id="skirmish-mini" aria-hidden="true"></canvas>
+        <p class="small-note" data-i18n="stage.skirmish.brief"></p>
+        <button class="cta-brush" id="btn-skirmish-enter">
+          <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
+          <span data-i18n="skirmish.enter"></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" data-screen="guide">
+    <header class="topbar">
+      <button class="back-btn">← <span data-i18n="common.back"></span></button>
+      <h2 class="topbar-title" data-i18n="menu.guide"></h2>
+    </header>
+    <div class="sheet-stage">
+      <div class="ink-sheet">
+        <h3 class="sheet-heading" data-i18n="menu.guide_title"></h3>
+        <p data-i18n="menu.guide_1"></p>
+        <p data-i18n="menu.guide_2"></p>
+        <p data-i18n="menu.guide_3"></p>
+        <dl class="terrain-list" id="terrain-list"></dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" data-screen="settings">
+    <header class="topbar">
+      <button class="back-btn">← <span data-i18n="common.back"></span></button>
+      <h2 class="topbar-title" data-i18n="menu.settings"></h2>
+    </header>
+    <div class="sheet-stage">
+      <div class="ink-sheet">
+        <div class="setting-row">
+          <div class="setting-title" data-i18n="settings.lang"></div>
+          <div class="seg-group" id="lang-group">
+            <button class="seg-btn" data-lang="vi">Tiếng Việt</button>
+            <button class="seg-btn" data-lang="en">English</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.volume"></div>
+            <div class="small-note" data-i18n="settings.volume_desc"></div>
+          </div>
+          <div class="slider-wrap">
+            <input class="ink-range" id="range-volume" type="range" min="0" max="100" step="5">
+            <output id="volume-value" for="range-volume"></output>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.quality"></div>
+            <div class="small-note" data-i18n="settings.quality_desc"></div>
+          </div>
+          <div class="seg-group" id="quality-group">
+            <button class="seg-btn" data-quality="high" data-i18n="settings.high"></button>
+            <button class="seg-btn" data-quality="med" data-i18n="settings.med"></button>
+            <button class="seg-btn" data-quality="low" data-i18n="settings.low"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen war-screen" data-screen="war">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="back-btn">← <span data-i18n="common.back"></span></button>
+        <h2 class="topbar-title" id="stage-title-bar"></h2>
+        <span class="topbar-phase" id="phase-badge"></span>
+      </div>
+      <div class="board-tools" role="toolbar">
+        <button class="tool-btn" id="btn-zoom-out" data-i18n-title="war.zoom_out">−</button>
+        <output class="zoom-readout" id="zoom-readout">100%</output>
+        <button class="tool-btn" id="btn-zoom-in" data-i18n-title="war.zoom_in">+</button>
+        <button class="tool-btn" id="btn-zoom-fit" data-i18n="war.fit"></button>
+        <button class="tool-btn" id="btn-toggle-ledger"></button>
       </div>
     </header>
 
-    <!-- Main Menu View -->
-    <section id="menu-view" class="menu-view">
-      <div class="menu-scroll-card">
-        <div class="menu-header">
-          <h1 data-i18n="game.title">Sand Stratagem</h1>
-          <p class="menu-subtitle" data-i18n="game.subtitle">Sa Bàn Hán Sở Tranh Hùng</p>
-          <p class="menu-era" data-i18n="game.era">206 – 202 TCN • Hoài Âm Hầu Hàn Tín</p>
-          <p class="menu-tagline" data-i18n="game.tagline"></p>
+    <div class="war-layout">
+      <div class="board-stage" id="board-stage" tabindex="0" role="application">
+        <canvas id="war-canvas"></canvas>
+        <button class="target-banner hidden" id="targeting-banner" type="button"></button>
+        <div class="tile-readout hidden" id="hover-inspector" aria-live="polite"></div>
+      </div>
 
-          <div class="menu-toolbar">
-            <button class="lang-toggle" data-lang-toggle aria-label="Toggle Vietnamese / English">
-              <span class="lang-vi active">VI</span>
-              <span class="lang-sep">|</span>
-              <span class="lang-en">EN</span>
+      <aside class="ledger">
+        <div class="panel" id="panel-logistics">
+          <div class="stat-strip">
+            <div class="stat-item"><span class="stat-label" data-i18n="hud.gold"></span><strong class="stat-val gold" id="res-gold"></strong></div>
+            <div class="stat-item" id="res-prov-pill"><span class="stat-label" data-i18n="hud.provisions"></span><strong class="stat-val" id="res-provisions"></strong></div>
+            <div class="stat-item"><span class="stat-label" data-i18n="hud.army_count"></span><strong class="stat-val" id="res-army-count"></strong></div>
+            <button class="ink-btn more-btn" id="btn-more" data-i18n="common.more"></button>
+          </div>
+          <p class="reason-note hidden" id="starving-warning" data-i18n="logistics.starving_warn"></p>
+          <div class="ledger-scroll">
+            <div class="unit-list" id="recruit-list"></div>
+            <div class="more-sheet">
+              <div class="more-head">
+                <h3 class="section-label" data-i18n="logistics.siege_title"></h3>
+                <button class="ink-btn more-close" data-i18n="common.close"></button>
+              </div>
+              <p class="small-note" id="logistics-brief"></p>
+              <div class="row-between">
+                <span class="section-label" data-i18n="logistics.besiege_label"></span>
+                <strong id="besiege-days-label"></strong>
+              </div>
+              <div class="siege-days">
+                <button class="day-btn" data-days="0">0</button>
+                <button class="day-btn" data-days="1">1</button>
+                <button class="day-btn" data-days="2">2</button>
+                <button class="day-btn" data-days="3">3</button>
+              </div>
+              <p class="small-note" id="besiege-effect-text"></p>
+              <button class="ink-btn han" id="btn-scout"></button>
+              <p class="scout-report" id="scout-intel-text"></p>
+              <div class="pair">
+                <button class="ink-btn" id="btn-reset-army" data-i18n="logistics.reset_army"></button>
+                <button class="ink-btn" id="btn-new-seed" data-i18n="hud.new_seed"></button>
+              </div>
+              <p class="small-note"><span data-i18n="hud.seed"></span>: <span id="seed-value"></span></p>
+            </div>
+          </div>
+          <div class="ledger-bottom">
+            <p class="reason-note hidden" id="need-unit-note" data-i18n="logistics.need_unit"></p>
+            <button class="cta-brush" id="btn-to-deploy">
+              <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
+              <span data-i18n="logistics.proceed_deploy"></span>
             </button>
-            <button id="btn-open-guide" class="btn btn-outline" data-i18n="menu.how_to_play">Binh Pháp Nhập Môn</button>
           </div>
         </div>
 
-        <h2 class="section-heading" data-i18n="menu.select_campaign">Chọn Chiến Dịch & Sa Bàn</h2>
-        <div id="stage-cards" class="stage-grid"></div>
-      </div>
-    </section>
-
-    <!-- Active War Table Workspace (Logistics / Deployment / Battle / Result) -->
-    <main id="workspace-view" class="workspace-view hidden">
-      <div class="board-column">
-        <div class="board-header">
-          <div class="stage-banner">
-            <strong id="stage-title-bar"></strong>
-            <span id="stage-sub-bar" class="muted"></span>
-          </div>
-          <div id="targeting-banner" class="targeting-banner hidden"></div>
-        </div>
-
-        <div class="canvas-frame">
-          <canvas id="war-canvas"></canvas>
-        </div>
-
-        <div id="hover-inspector" class="hover-inspector">
-          <span data-i18n="deploy.hover_prompt"></span>
-        </div>
-      </div>
-
-      <aside class="side-panel">
-        <!-- Phase 1: Logistics Panel -->
-        <div id="panel-logistics" class="phase-panel hidden">
-          <h2 class="panel-title" data-i18n="logistics.title"></h2>
-          <p id="logistics-brief" class="stage-brief"></p>
-
-          <div class="resource-strip">
-            <div class="resource-pill gold">
-              <span data-i18n="hud.gold"></span>
-              <strong id="res-gold">0</strong>
+        <div class="panel hidden" id="panel-deployment">
+          <h3 class="section-label" data-i18n="deploy.reserves"></h3>
+          <div class="ledger-scroll">
+            <div class="reserve-list" id="reserve-tray"></div>
+            <p class="empty-state hidden" id="all-deployed" data-i18n="deploy.all_deployed"></p>
+            <div class="pair">
+              <button class="ink-btn" id="btn-auto-deploy" data-i18n="deploy.auto_deploy"></button>
+              <button class="ink-btn chu" id="btn-clear-deploy" data-i18n="deploy.clear_deploy"></button>
             </div>
-            <div class="resource-pill provisions" id="res-prov-pill">
-              <span data-i18n="hud.provisions"></span>
-              <strong id="res-provisions">0</strong>
-            </div>
-            <div class="resource-pill units">
-              <span data-i18n="hud.army_count"></span>
-              <strong id="res-army-count">0</strong>
-            </div>
+            <button class="ink-btn hidden" id="btn-take-back" data-i18n="deploy.take_back"></button>
+            <p class="small-note wide-only" data-i18n="deploy.instructions"></p>
+            <p class="scout-report wide-only" id="deploy-scout-text"></p>
           </div>
-
-          <div class="scout-box">
-            <div class="scout-box-title" data-i18n="logistics.scout_report_title"></div>
-            <p id="scout-intel-text" class="scout-intel-text"></p>
-            <button id="btn-scout" class="btn btn-sm btn-gold-outline"></button>
-          </div>
-
-          <div class="sub-heading-row">
-            <h3 data-i18n="logistics.recruit_title"></h3>
-            <button id="btn-reset-army" class="btn-link" data-i18n="logistics.reset_army"></button>
-          </div>
-          <div id="recruit-list" class="recruit-list"></div>
-
-          <div class="siege-box">
-            <div class="sub-heading-row">
-              <h3 data-i18n="logistics.besiege_label"></h3>
-              <strong id="besiege-days-label">0</strong>
-            </div>
-            <div id="besiege-buttons" class="day-btn-group">
-              <button class="day-btn active" data-days="0">0</button>
-              <button class="day-btn" data-days="1">1</button>
-              <button class="day-btn" data-days="2">2</button>
-              <button class="day-btn" data-days="3">3</button>
-            </div>
-            <p id="besiege-effect-text" class="small-note"></p>
-            <p id="starving-warning" class="warning-note hidden" data-i18n="logistics.starving_warn"></p>
-          </div>
-
-          <div class="panel-footer">
-            <button id="btn-to-deploy" class="btn btn-primary btn-block" data-i18n="logistics.proceed_deploy"></button>
+          <div class="ledger-bottom">
+            <p class="reason-note hidden" id="need-deploy-note" data-i18n="deploy.need_deployed"></p>
+            <button class="cta-brush" id="btn-start-battle">
+              <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
+              <span data-i18n="deploy.start_battle"></span>
+            </button>
           </div>
         </div>
 
-        <!-- Phase 2: Deployment Panel -->
-        <div id="panel-deployment" class="phase-panel hidden">
-          <h2 class="panel-title" data-i18n="deploy.title"></h2>
-          <p class="small-note" data-i18n="deploy.instructions"></p>
-
-          <div class="scout-box compact">
-            <div class="scout-box-title" data-i18n="logistics.scout_report_title"></div>
-            <p id="deploy-scout-text" class="scout-intel-text"></p>
+        <div class="panel hidden" id="panel-battle">
+          <div class="stat-strip">
+            <div class="stat-item"><span class="stat-label" data-i18n="battle.han_forces"></span><strong class="stat-val han" id="battle-han-count"></strong></div>
+            <div class="stat-item"><span class="stat-label" data-i18n="battle.gate_status"></span><strong class="stat-val" id="battle-gate-hp"></strong></div>
+            <div class="stat-item"><span class="stat-label" data-i18n="battle.chu_forces"></span><strong class="stat-val chu" id="battle-chu-count"></strong></div>
           </div>
-
-          <h3 class="sub-heading" data-i18n="deploy.reserves"></h3>
-          <div id="reserve-tray" class="reserve-tray"></div>
-
-          <div class="deploy-actions">
-            <button id="btn-auto-deploy" class="btn btn-sm btn-outline" data-i18n="deploy.auto_deploy"></button>
-            <button id="btn-clear-deploy" class="btn btn-sm btn-ghost" data-i18n="deploy.clear_deploy"></button>
+          <div class="speed-row">
+            <button class="speed-btn" id="btn-pause"></button>
+            <button class="speed-btn" id="btn-speed-1x">1x</button>
+            <button class="speed-btn" id="btn-speed-2x">2x</button>
           </div>
-
-          <div class="panel-footer stack">
-            <button id="btn-start-battle" class="btn btn-crimson btn-block" data-i18n="deploy.start_battle"></button>
-            <button id="btn-back-logistics" class="btn btn-ghost btn-block" data-i18n="deploy.back_logistics"></button>
+          <div class="ledger-scroll">
+            <h3 class="section-label wide-only" data-i18n="battle.stratagems"></h3>
+            <div class="strat-list" id="stratagem-list"></div>
           </div>
-        </div>
-
-        <!-- Phase 3: Real-Time Battle Panel -->
-        <div id="panel-battle" class="phase-panel hidden">
-          <div class="battle-scoreboard">
-            <div class="score-col han">
-              <span data-i18n="battle.han_forces"></span>
-              <strong id="battle-han-count">0 / 0</strong>
-            </div>
-            <div class="score-col gate">
-              <span data-i18n="battle.gate_status"></span>
-              <strong id="battle-gate-hp">—</strong>
-            </div>
-            <div class="score-col chu">
-              <span data-i18n="battle.chu_forces"></span>
-              <strong id="battle-chu-count">0 / 0</strong>
-            </div>
-          </div>
-
-          <div class="speed-bar">
-            <span class="small-label" data-i18n="battle.controls"></span>
-            <div class="speed-buttons">
-              <button id="btn-pause" class="btn btn-sm btn-outline" data-i18n="battle.pause"></button>
-              <button id="btn-speed-1x" class="btn btn-sm btn-outline active" data-i18n="battle.speed_1x"></button>
-              <button id="btn-speed-2x" class="btn btn-sm btn-outline" data-i18n="battle.speed_2x"></button>
-            </div>
-          </div>
-
-          <h3 class="sub-heading" data-i18n="battle.stratagems"></h3>
-          <div id="stratagem-list" class="stratagem-list"></div>
-
-          <div class="panel-footer">
-            <button id="btn-retreat" class="btn btn-ghost btn-block" data-i18n="battle.retreat"></button>
+          <div class="ledger-bottom">
+            <button class="cta-brush danger" id="btn-retreat">
+              <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
+              <span data-i18n="battle.retreat"></span>
+            </button>
           </div>
         </div>
       </aside>
-    </main>
-
-    <!-- How-to-Play Modal -->
-    <div id="guide-modal" class="modal-backdrop hidden">
-      <div class="modal-card">
-        <h2 data-i18n="menu.guide_title"></h2>
-        <div class="guide-body">
-          <p data-i18n="menu.guide_1"></p>
-          <p data-i18n="menu.guide_2"></p>
-          <p data-i18n="menu.guide_3"></p>
-        </div>
-        <button id="btn-close-guide" class="btn btn-primary" data-i18n="menu.close"></button>
-      </div>
     </div>
+  </section>
 
-    <!-- After-Action Report Modal -->
-    <div id="result-modal" class="modal-backdrop hidden">
-      <div class="modal-card result-card">
-        <div id="result-banner" class="result-banner"></div>
-        <p id="result-reason" class="result-reason"></p>
-
-        <div class="rank-seal-box">
-          <span class="rank-label" data-i18n="result.rank_label"></span>
-          <strong id="result-rank" class="rank-value"></strong>
+  <section class="screen" data-screen="result">
+    <div class="sheet-stage">
+      <div class="ink-sheet">
+        <div class="result-head">
+          <h2 class="result-banner" id="result-banner"></h2>
+          <div class="result-rank" id="result-rank"></div>
         </div>
-
-        <div class="doctrine-reveal-box">
-          <span class="doctrine-reveal-label" data-i18n="result.doctrine_revealed"></span>
+        <p id="result-reason"></p>
+        <div class="doctrine-reveal">
+          <div class="stat-label" data-i18n="result.doctrine_revealed"></div>
           <strong id="result-doctrine-name"></strong>
-          <p id="result-doctrine-desc" class="small-note"></p>
+          <p id="result-doctrine-desc"></p>
         </div>
-
-        <div id="result-stats" class="result-stats-grid"></div>
-
+        <div class="result-grid" id="result-stats"></div>
         <div class="result-actions">
-          <button id="btn-replay-same" class="btn btn-outline" data-i18n="result.replay_same"></button>
-          <button id="btn-replay-new" class="btn btn-gold-outline" data-i18n="result.replay_new"></button>
-          <button id="btn-next-stage" class="btn btn-primary" data-i18n="result.next_stage"></button>
-          <button id="btn-result-menu" class="btn btn-ghost" data-i18n="result.back_menu"></button>
+          <button class="ink-btn han" id="btn-next-stage" data-i18n="result.next_stage"></button>
+          <button class="ink-btn" id="btn-replay-same" data-i18n="result.replay_same"></button>
+          <button class="ink-btn" id="btn-replay-new" data-i18n="result.replay_new"></button>
+          <button class="ink-btn" id="btn-result-menu" data-i18n="result.back_menu"></button>
         </div>
       </div>
     </div>
-  </div>
+  </section>
+</div>
 
-  <script type="module" src="./js/main.js"></script>
+<dialog id="pause-dialog" aria-labelledby="pause-title">
+  <h2 class="dialog-title" id="pause-title" data-i18n="pause.title"></h2>
+  <button class="ink-btn han" id="btn-p-resume" data-i18n="pause.resume"></button>
+  <button class="ink-btn" id="btn-p-guide" data-i18n="menu.guide"></button>
+  <button class="ink-btn" id="btn-p-settings" data-i18n="menu.settings"></button>
+  <button class="ink-btn chu" id="btn-p-retreat" data-i18n="battle.retreat"></button>
+  <button class="ink-btn" id="btn-p-menu" data-i18n="pause.menu"></button>
+</dialog>
+
+<dialog id="confirm-dialog" aria-labelledby="confirm-message">
+  <p id="confirm-message"></p>
+  <div class="pair">
+    <button class="ink-btn" id="btn-confirm-cancel" data-i18n="common.cancel"></button>
+    <button class="ink-btn chu" id="btn-confirm-ok" data-i18n="common.confirm"></button>
+  </div>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -1,8 +1,6 @@
-/**
- * Shared deterministic scenario builder and headless battle runner.
- * Used by the browser entry point and automated Node tests so both execute
- * the exact same stage, AI, and simulation pipeline.
- */
+// Shared deterministic scenario builder and headless battle runner.
+// Used by the browser entry point and automated Node tests so both execute
+// the exact same stage, AI, and simulation pipeline.
 
 import { SeededRNG } from '../core/rng.js';
 import { buildStageInstance } from '../data/stages.js';

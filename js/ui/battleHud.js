@@ -1,8 +1,6 @@
-/**
- * Battle HUD controller with stable stratagem button nodes and dirty-checked DOM writes.
- * Stratagem buttons are created once and updated in place so pointer presses are never lost
- * between animation frames.
- */
+// Battle HUD controller with stable stratagem button nodes and dirty-checked DOM writes.
+// Stratagem buttons are created once and updated in place so pointer presses are never lost
+// between animation frames.
 
 import { STRATAGEMS } from '../core/constants.js';
 

@@ -1,17 +1,17 @@
-/**
- * Procedural Web Audio API Sound Engine (soundEngine.js).
- * Synthesizes ancient Chinese war table acoustics with zero external audio assets:
- *  - War drums (Chiến Cổ)
- *  - Bronze gong (Chiêng Đồng)
- *  - Crossbow twang (Dây Nỏ)
- *  - Weapon clash & gate ram thud
- *  - Haunting pentatonic flute notes for Songs of Chu (Tứ Diện Sở Ca)
- */
+// Procedural Web Audio API Sound Engine (soundEngine.js).
+// Synthesizes ancient Chinese war table acoustics with zero external audio assets:
+//  - War drums (Chiến Cổ)
+//  - Bronze gong (Chiêng Đồng)
+//  - Crossbow twang (Dây Nỏ)
+//  - Weapon clash & gate ram thud
+//  - Haunting pentatonic flute notes for Songs of Chu (Tứ Diện Sở Ca)
 
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.volume = 0.8;
+    this.master = null;
     this.lastHitTime = 0;
     this.lastArrowTime = 0;
   }
@@ -22,6 +22,9 @@ class SoundEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.volume;
+      this.master.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -32,6 +35,12 @@ class SoundEngine {
   toggle() {
     this.enabled = !this.enabled;
     return this.enabled;
+  }
+
+  setVolume(volume) {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.enabled = this.volume > 0;
+    if (this.master) this.master.gain.value = this.volume;
   }
 
   isEnabled() {
@@ -53,7 +62,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     osc.start(now);
     osc.stop(now + 0.36);
   }
@@ -76,7 +85,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.6);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.master);
       osc.start(now);
       osc.stop(now + 1.65);
     });
@@ -97,7 +106,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -124,7 +133,7 @@ class SoundEngine {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     osc.start(now);
     osc.stop(now + 0.11);
   }
@@ -156,7 +165,7 @@ class SoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.master);
     noise.start(now);
   }
 
@@ -181,7 +190,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.11, start + 0.05);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.master);
       osc.start(start);
       osc.stop(start + 0.48);
     });

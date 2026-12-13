@@ -1,7 +1,5 @@
-/**
- * Deterministic Seeded PRNG (Mulberry32) and Top-K Softmax sampling utilities.
- * Ensures every Battle Seed (e.g., CHU-7492) reproduces identical maps, rosters, and deployments.
- */
+// Deterministic Seeded PRNG (Mulberry32) and Top-K Softmax sampling utilities.
+// Ensures every Battle Seed (e.g., CHU-7492) reproduces identical maps, rosters, and deployments.
 
 export function hashSeedString(seedStr) {
   let h = 2166136261 >>> 0;
@@ -24,9 +22,7 @@ export class SeededRNG {
     this.state = hashSeedString(this.seedString) || 0x9e3779b9;
   }
 
-  /**
-   * Mulberry32 core step returning a float in [0, 1).
-   */
+  // Mulberry32 core step returning a float in [0, 1).
   next() {
     let t = (this.state += 0x6d2b79f5);
     t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -34,31 +30,23 @@ export class SeededRNG {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  /**
-   * Float in [min, max).
-   */
+  // Float in [min, max).
   range(min, max) {
     return min + this.next() * (max - min);
   }
 
-  /**
-   * Integer in [min, max] inclusive.
-   */
+  // Integer in [min, max] inclusive.
   int(min, max) {
     return Math.floor(this.range(min, max + 1));
   }
 
-  /**
-   * Pick one item uniformly from an array.
-   */
+  // Pick one item uniformly from an array.
   pick(list) {
     if (!list || list.length === 0) return null;
     return list[Math.floor(this.next() * list.length)];
   }
 
-  /**
-   * Fisher-Yates shuffle returning a new array.
-   */
+  // Fisher-Yates shuffle returning a new array.
   shuffle(list) {
     const arr = list.slice();
     for (let i = arr.length - 1; i > 0; i--) {
@@ -68,18 +56,14 @@ export class SeededRNG {
     return arr;
   }
 
-  /**
-   * Fork a deterministic child RNG for sub-systems (e.g., map vs roster vs placement).
-   */
+  // Fork a deterministic child RNG for sub-systems (e.g., map vs roster vs placement).
   fork(salt) {
     return new SeededRNG(`${this.seedString}:${salt}`);
   }
 }
 
-/**
- * Top-K Softmax sampling over scored candidates: [{ item, score }].
- * Higher temperature => more exploration; lower temperature => greedier selection.
- */
+// Top-K Softmax sampling over scored candidates: [{ item, score }].
+// Higher temperature => more exploration; lower temperature => greedier selection.
 export function topKSoftmaxSample(candidates, rng, k = 5, temperature = 1.0) {
   if (!candidates || candidates.length === 0) return null;
   const sorted = candidates.slice().sort((a, b) => b.score - a.score);

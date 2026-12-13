@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sand Stratagem">
+  <rect x="2" y="2" width="60" height="60" rx="9" fill="#e9dfc9" stroke="#141110" stroke-width="3.5"/>
+  <path d="M9 50 L20 36 L30 42 L43 32 L56 49 L56 53 L9 53 Z" fill="#c4b8a0" opacity="0.6"/>
+  <path d="M15 55 Q32 52 50 55" fill="none" stroke="#247a68" stroke-width="3" stroke-linecap="round"/>
+  <path d="M21 12 L53 17 L44 25 L53 33 L21 35 Z" fill="#b83025" stroke="#141110" stroke-width="2.6" stroke-linejoin="round"/>
+  <line x1="21" y1="10" x2="21" y2="48" stroke="#141110" stroke-width="4.4" stroke-linecap="round"/>
+  <circle cx="21" cy="10" r="2.7" fill="#b8902f" stroke="#141110" stroke-width="1.2"/>
+  <path d="M10 50 Q31 40 54 51" fill="none" stroke="#141110" stroke-width="4.4" stroke-linecap="round"/>
+</svg>

@@ -1,14 +1,12 @@
-/**
- * 3 Historical Campaign Maps (14x9 tactical grid) + 1 Seeded Procedural Skirmish Generator.
- * Legend for compact ASCII map strings:
- *  '.' = PLAIN
- *  '~' = RIVER
- *  '=' = FORD
- *  'T' = FOREST
- *  '^' = HILL
- *  '#' = WALL
- *  'G' = GATE
- */
+// 3 Historical Campaign Maps (14x9 tactical grid) + 1 Seeded Procedural Skirmish Generator.
+// Legend for compact ASCII map strings:
+//  '.' = PLAIN
+//  '~' = RIVER
+//  '=' = FORD
+//  'T' = FOREST
+//  '^' = HILL
+//  '#' = WALL
+//  'G' = GATE
 
 import { GRID_COLS, GRID_ROWS, TERRAIN, TERRAIN_CONFIG } from '../core/constants.js';
 
@@ -127,9 +125,7 @@ export const STAGES = [
   },
 ];
 
-/**
- * Procedurally generates a balanced 14x9 Chu-Han war table map from a SeededRNG.
- */
+// Procedurally generates a balanced 14x9 Chu-Han war table map from a SeededRNG.
 function generateProceduralMap(rng) {
   const grid = Array.from({ length: GRID_ROWS }, () =>
     Array.from({ length: GRID_COLS }, () => TERRAIN.PLAIN)
@@ -206,9 +202,7 @@ function generateProceduralMap(rng) {
   return { grid, gates, flagPos };
 }
 
-/**
- * Instantiates a fresh stage state (cloned grid, gates, and flag position) for a given Battle Seed.
- */
+// Instantiates a fresh stage state (cloned grid, gates, and flag position) for a given Battle Seed.
 export function buildStageInstance(stageId, rng) {
   const stageDef = STAGES.find((s) => s.id === stageId) || STAGES[0];
   let grid;

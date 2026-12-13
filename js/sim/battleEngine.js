@@ -1,8 +1,6 @@
-/**
- * Fixed-timestep (30 Hz) auto-battle simulation engine.
- * Decoupled from DOM and Canvas so identical inputs produce identical results
- * in both the browser and Node.
- */
+// Fixed-timestep (30 Hz) auto-battle simulation engine.
+// Decoupled from DOM and Canvas so identical inputs produce identical results
+// in both the browser and Node.
 
 import {
   DEATH_GROUND_BUFF,
@@ -22,10 +20,8 @@ import {
 import { SeededRNG } from '../core/rng.js';
 import { StratagemManager } from './stratagems.js';
 
-/**
- * Checks whether deploying a Han unit at (col, row) triggers Back-to-the-River (Death Ground).
- * True when there is a RIVER tile directly west of the unit.
- */
+// Checks whether deploying a Han unit at (col, row) triggers Back-to-the-River (Death Ground).
+// True when there is a RIVER tile directly west of the unit.
 export function isDeathGroundTile(stage, col, row) {
   if (!stage || !stage.grid) return false;
   if (col <= 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
@@ -212,10 +208,8 @@ export class BattleEngine {
     this.emitEvent('callout', { key: i18nKey, x, y, color });
   }
 
-  /**
-   * Activates a stratagem at the current simulation tick and records it in the input log.
-   * @returns {boolean} true if activated.
-   */
+  // Activates a stratagem at the current simulation tick and records it in the input log.
+  // @returns {boolean} true if activated.
   activateStratagem(id, targetPos = null) {
     if (this.finished) return false;
     const normalizedTarget = normalizeTarget(targetPos);
@@ -260,10 +254,8 @@ export class BattleEngine {
     return true;
   }
 
-  /**
-   * Lightweight BFS next-step waypoint on the 14x9 grid so units navigate
-   * around rivers, through fords, and through breached gates.
-   */
+  // Lightweight BFS next-step waypoint on the 14x9 grid so units navigate
+  // around rivers, through fords, and through breached gates.
   findNextWaypoint(startX, startY, goalX, goalY, unitType, allowIntactGateGoal = false) {
     const sc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(startX)));
     const sr = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(startY)));
@@ -662,9 +654,7 @@ export class BattleEngine {
     }
   }
 
-  /**
-   * Advances the battle by exactly one fixed 30 Hz tick (1/30 s).
-   */
+  // Advances the battle by exactly one fixed 30 Hz tick (1/30 s).
   stepTick() {
     if (this.finished) return;
 
@@ -792,16 +782,12 @@ export class BattleEngine {
     this._checkWinLoss();
   }
 
-  /**
-   * Advances by one fixed tick. Kept for callers invoking step().
-   */
+  // Advances by one fixed tick. Kept for callers invoking step().
   step() {
     this.stepTick();
   }
 
-  /**
-   * Runs the battle synchronously until completion and returns the summary.
-   */
+  // Runs the battle synchronously until completion and returns the summary.
   runToCompletion(maxTicks = MAX_BATTLE_TICKS + 10) {
     while (!this.finished && this.tick < maxTicks) {
       this.stepTick();

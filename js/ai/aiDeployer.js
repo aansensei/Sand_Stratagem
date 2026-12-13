@@ -1,9 +1,7 @@
-/**
- * Terrain-Aware Influence Map & Utility-Scoring Spatial Placement Engine (aiDeployer.js).
- * Evaluates every valid defender tile with:
- *   score = w_terrain + w_chokepoint + w_elevation + w_doctrine + w_synergy - w_crowding
- * and selects positions via Top-K Softmax sampling for coherent, non-repetitive formations.
- */
+// Terrain-Aware Influence Map & Utility-Scoring Spatial Placement Engine (aiDeployer.js).
+// Evaluates every valid defender tile with:
+//   score = w_terrain + w_chokepoint + w_elevation + w_doctrine + w_synergy - w_crowding
+// and selects positions via Top-K Softmax sampling for coherent, non-repetitive formations.
 
 import {
   FACTIONS,
@@ -23,9 +21,7 @@ function euclidean(c1, r1, c2, r2) {
   return Math.hypot(c1 - c2, r1 - r2);
 }
 
-/**
- * Finds the wall column(s), gates, fords, and defensive perimeter metadata.
- */
+// Finds the wall column(s), gates, fords, and defensive perimeter metadata.
 function analyzeBattlefield(stage) {
   const { grid, gates, flagPos } = stage;
   const fords = [];
@@ -67,9 +63,7 @@ function isTileValidForDefender(stage, col, row, unitType, occupiedSet) {
   return true;
 }
 
-/**
- * Computes the utility score for placing `unitType` at `(col, row)`.
- */
+// Computes the utility score for placing `unitType` at `(col, row)`.
 function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, focusFlank) {
   const terrain = stage.grid[row][col];
   const beh = doctrine.behavior;
@@ -96,7 +90,7 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
   const isOutsideWall = col < analysis.minWallCol;
   const isBehindWall = col > analysis.minWallCol;
 
-  // 1. Terrain & Elevation Utility
+  // Terrain & Elevation Utility
   if (unitType === UNIT_TYPES.ARCHER) {
     if (terrain === TERRAIN.WALL) {
       wTerrain += 5.4;
@@ -148,7 +142,7 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
     }
   }
 
-  // 2. Doctrine Spatial Modifiers
+  // Doctrine Spatial Modifiers
   if (doctrine.id === 'XIANG_YU_VANGUARD') {
     if (isOutsideWall && (unitType === UNIT_TYPES.CAVALRY || unitType === UNIT_TYPES.INFANTRY)) {
       wDoctrine += 4.2 * beh.forwardDeploy;
@@ -191,7 +185,7 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
     wDoctrine += 0.9;
   }
 
-  // 3. Synergy & Crowding
+  // Synergy & Crowding
   for (const ally of placedUnits) {
     const d = manhattan(col, row, ally.col, ally.row);
     // Infantry like standing directly in front of Archers (1..2 tiles west of archer)
@@ -223,10 +217,8 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
   return wTerrain + wChokepoint + wElevation + wDoctrine + wSynergy - wCrowding;
 }
 
-/**
- * Procedurally deploys the enemy Chu roster using Utility AI + Top-K Softmax.
- * Also flags Fog-of-War concealed units (in FOREST or behind WALL tiles).
- */
+// Procedurally deploys the enemy Chu roster using Utility AI + Top-K Softmax.
+// Also flags Fog-of-War concealed units (in FOREST or behind WALL tiles).
 export function deployEnemyArmy(stage, roster, doctrine, rng) {
   const analysis = analyzeBattlefield(stage);
   const focusFlank = rng.next() < 0.5 ? 'north' : 'south';

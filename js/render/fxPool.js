@@ -1,10 +1,8 @@
-/**
- * Object-Pooled VFX Manager (fxPool.js):
- *  - Quadratic Bezier arching arrow volleys
- *  - Procedural ink-splatter hit particles & burning siege smoke
- *  - Live-localized floating combat callouts (resolved via i18n.t() at draw time)
- *  - Subtle screen shake impulse on gate breaches
- */
+// Object-Pooled VFX Manager (fxPool.js):
+//  - Quadratic Bezier arching arrow volleys
+//  - Procedural ink-splatter hit particles & burning siege smoke
+//  - Live-localized floating combat callouts (resolved via i18n.t() at draw time)
+//  - Subtle screen shake impulse on gate breaches
 
 import { FACTIONS, PALETTE } from '../core/constants.js';
 import { t } from '../core/i18n.js';
@@ -44,8 +42,7 @@ export class FxPool {
     slot.fromY = fromY;
     slot.toX = toX;
     slot.toY = toY;
-    slot.ctrlX = (fromX + toX) * 0.5;
-    slot.ctrlY = (fromY + toY) * 0.5 - Math.min(1.65, 0.35 + dist * 0.24);
+    slot.lift = Math.min(1.65, 0.35 + dist * 0.24);
     slot.elapsed = 0;
     slot.duration = Math.max(0.2, Math.min(0.55, dist * 0.1));
     slot.faction = faction;
@@ -63,6 +60,7 @@ export class FxPool {
       p.y = y;
       p.vx = Math.cos(angle) * speed;
       p.vy = Math.sin(angle) * speed;
+      p.rise = 0;
       p.size = 2 + Math.random() * 4.2;
       p.elapsed = 0;
       p.duration = 0.28 + Math.random() * 0.26;
@@ -81,7 +79,8 @@ export class FxPool {
       p.x = x + (Math.random() - 0.5) * 0.45;
       p.y = y + (Math.random() - 0.5) * 0.35;
       p.vx = (Math.random() - 0.5) * 0.28;
-      p.vy = -0.35 - Math.random() * 0.45;
+      p.vy = (Math.random() - 0.5) * 0.2;
+      p.rise = 0.35 + Math.random() * 0.45;
       p.size = 5 + Math.random() * 7;
       p.elapsed = 0;
       p.duration = 0.7 + Math.random() * 0.75;
@@ -93,6 +92,8 @@ export class FxPool {
 
   spawnCallout(i18nKey, x, y, color = '#f5e6c8') {
     const slot = this.callouts.find((c) => !c.active) || this.callouts[0];
+    // Callouts raised at nearly the same spot stack upward so the words stay readable.
+    slot.stack = this.callouts.filter((c) => c.active && c !== slot && c.elapsed < 0.8 && Math.abs(c.x - x) < 1.4 && Math.abs(c.y - y) < 0.8).length;
     slot.active = true;
     slot.key = i18nKey;
     slot.x = x;
@@ -136,7 +137,6 @@ export class FxPool {
     for (const c of this.callouts) {
       if (!c.active) continue;
       c.elapsed += dt;
-      c.y -= dt * 0.48;
       if (c.elapsed >= c.duration) {
         c.active = false;
       }
@@ -152,80 +152,71 @@ export class FxPool {
     };
   }
 
-  render(ctx, tileSize, offsetX, offsetY) {
-    // 1. Particles (ink splatters & smoke)
+  // Positions are stored in grid units; arcs and rising motion are applied in screen space.
+  render(ctx, proj) {
+    const c = proj.c;
+
     for (const p of this.particles) {
       if (!p.active) continue;
       const alpha = Math.max(0, 1 - p.elapsed / p.duration);
-      const px = offsetX + p.x * tileSize;
-      const py = offsetY + p.y * tileSize;
-
+      const [px, py] = proj.point(p.x, p.y);
       ctx.save();
       ctx.globalAlpha = p.kind === 'smoke' ? alpha * 0.52 : alpha * 0.85;
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(px, py, p.size * (tileSize / 64), 0, Math.PI * 2);
+      ctx.arc(px, py - p.rise * p.elapsed * c, p.size * (c / 64), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // 2. Arching Arrow Volleys (Quadratic Bezier)
     for (const a of this.arrows) {
       if (!a.active) continue;
       const u = Math.min(1, a.elapsed / a.duration);
-      const prevU = Math.max(0, u - 0.16);
-
-      const pos = (s) => {
-        const inv = 1 - s;
-        return {
-          x: offsetX + (inv * inv * a.fromX + 2 * inv * s * a.ctrlX + s * s * a.toX) * tileSize,
-          y: offsetY + (inv * inv * a.fromY + 2 * inv * s * a.ctrlY + s * s * a.toY) * tileSize,
-        };
-      };
-
-      const p1 = pos(prevU);
-      const p2 = pos(u);
+      const [ax, ay] = proj.point(a.fromX, a.fromY);
+      const [bx, by] = proj.point(a.toX, a.toY);
+      const at = (s) => [ax + (bx - ax) * s, ay + (by - ay) * s - 2 * s * (1 - s) * a.lift * c];
+      const [tailX, tailY] = at(Math.max(0, u - 0.18));
+      const [headX, headY] = at(u);
 
       ctx.save();
-      ctx.strokeStyle = a.faction === FACTIONS.HAN ? '#e9d38e' : '#f28b79';
-      ctx.lineWidth = Math.max(1.5, tileSize * 0.038);
       ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(28, 20, 14, 0.92)';
+      ctx.lineWidth = Math.max(1.4, c * 0.04);
       ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(headX, headY);
       ctx.stroke();
-
-      // Arrowhead tip
-      ctx.fillStyle = '#fff5dc';
+      ctx.strokeStyle = a.faction === FACTIONS.HAN ? PALETTE.hanPrimary : PALETTE.chuPrimary;
+      ctx.lineWidth = Math.max(2.4, c * 0.08);
       ctx.beginPath();
-      ctx.arc(p2.x, p2.y, Math.max(1.5, tileSize * 0.03), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(tailX + (headX - tailX) * 0.25, tailY + (headY - tailY) * 0.25);
+      ctx.stroke();
       ctx.restore();
     }
 
-    // 3. Localized Floating Combat Callouts (live-translated via t())
-    for (const c of this.callouts) {
-      if (!c.active) continue;
-      const progress = c.elapsed / c.duration;
+    for (const callout of this.callouts) {
+      if (!callout.active) continue;
+      const progress = callout.elapsed / callout.duration;
       const alpha = progress < 0.7 ? 1 : Math.max(0, (1 - progress) / 0.3);
-      const px = offsetX + c.x * tileSize;
-      const py = offsetY + c.y * tileSize;
-      const text = t(c.key);
+      const [px, py] = proj.point(callout.x, callout.y);
+      const rise = callout.elapsed * 0.48 * c + callout.stack * Math.max(15, c * 0.36);
+      const text = t(callout.key);
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      const fontSize = Math.max(11, Math.round(tileSize * 0.24));
-      ctx.font = `700 ${fontSize}px "Noto Serif", Georgia, serif`;
+      const fontSize = Math.max(13, Math.round(c * 0.32));
+      ctx.font = `800 ${fontSize}px "Alegreya SC", Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-
-      // Dark ink outline for readability
-      ctx.lineWidth = 3.5;
+      const half = ctx.measureText(text).width / 2 + 4;
+      const x = Math.max(half, Math.min(proj.width - half, px));
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(20, 15, 12, 0.92)';
-      ctx.strokeText(text, px, py);
-
-      ctx.fillStyle = c.color;
-      ctx.fillText(text, px, py);
+      ctx.strokeText(text, x, py - rise);
+      ctx.fillStyle = callout.color;
+      ctx.fillText(text, x, py - rise);
       ctx.restore();
     }
   }

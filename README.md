@@ -1,10 +1,12 @@
 # Sand Stratagem
 
-A browser tactics game about planning a siege. You command Han Xin's army in the Chu–Han Contention (206 to 202 BCE): spend gold and provisions, deploy on a 14×9 war table, then watch the battle resolve and intervene with three one-shot stratagems.
+**Binh Tiên Sa Bàn Đồ.** A browser tactics game about planning a siege, loosely inspired by the Chu–Han Contention: spend gold and provisions, deploy on a 14×9 war table, then watch the battle resolve and intervene with three one-shot stratagems.
 
-Written in vanilla JavaScript with **no runtime dependencies and no build step**: Canvas 2D for rendering, the Web Audio API for synthesized sound, and a seeded enemy AI.
+Written in vanilla JavaScript with **no runtime dependencies and no build step**: Canvas 2D and WebGL for rendering, the Web Audio API for synthesized sound, and a seeded enemy AI.
 
-> **Status: early development.** The core loop is playable. Art, renderer and online features are still ahead, see the [roadmap](#roadmap).
+**Play it:** [aansensei.dev/sand_stratagem](https://aansensei.dev/sand_stratagem/)
+
+> **Status: early development.** The core loop is playable. More art and online features are still ahead, see the [roadmap](#roadmap).
 
 ## Highlights
 
@@ -13,6 +15,8 @@ Written in vanilla JavaScript with **no runtime dependencies and no build step**
 - **Utility-based deployment.** Every legal tile is scored, then one is sampled from the best five, so the defense stays coherent without being memorizable.
 - **Morale, not only hit points.** Flanking, losses and breached gates break units, and a rout can spread to its neighbours.
 - **Terrain that changes decisions.** Forests hide, hills extend range, walls shelter crossbowmen, and a river at your back removes the option to flee.
+- **Ink painting.** The war table and the living main menu are brushed in code at run time, with no image assets.
+- **Phone, desktop and gamepad.** Portrait or landscape with pinch zoom, full keyboard control, and controller support.
 - **Bilingual.** Vietnamese and English, switchable mid-battle.
 
 ## Quick start
@@ -44,6 +48,13 @@ Covers determinism, combat rules, stratagems and the battle HUD. Tested with Nod
 | Battle | When and where to spend each stratagem, at 1× or 2× speed |
 
 You win by taking the Chu command flag or by breaking the whole garrison.
+
+| Action | Touch | Mouse and keyboard |
+|---|---|---|
+| Place or move a unit | Tap or drag | Click or drag, arrows and Enter |
+| Recall a unit | Select it, then Take Back | Right click or Delete |
+| Zoom the table | Pinch | Wheel, + and -, 0 to fit |
+| Pause, go back | Back button | Space, Esc |
 
 | Unit | Gold | Provisions | Role |
 |---|---|---|---|
@@ -82,13 +93,13 @@ The scout report is derived from the finished placement, so the intelligence you
 index.html
 css/style.css
 js/
-  main.js        state machine, input, fixed-step loop
+  main.js        screens, state machine, input, fixed-step loop
   core/          constants, i18n, seeded RNG
   data/          campaign maps and skirmish generator
   ai/            doctrine, composition, deployment
   sim/           30 Hz battle engine, stratagems, scenario runner
-  ui/            battle HUD
-  render/        board, units, effects, icons
+  ui/            battle HUD, zoomable board view
+  render/        ink brushes, board, units, effects, menu scene, icons
   audio/         synthesized sound
 tests/           node --test suite
 ```
@@ -99,12 +110,8 @@ The simulation in `sim/` has no DOM or canvas code and reports to the rest of th
 
 - [x] Fixed time step, so that the same inputs always give the same battle
 - [x] Automated tests for the simulation
-- [ ] Title screen and a living main menu
-- [ ] Original art set, logo and favicons
+- [x] Title screen and a living main menu
+- [x] Original art set, logo and favicons
 - [ ] WebGL sand table
 - [ ] Fortress reveal when a battle opens: hand-built citadels in the campaign, layouts generated from the seed in skirmish
 - [ ] Daily challenge with replays and a leaderboard on Cloudflare Workers and D1
-
-## Known limitations
-
-Recalling a placed unit needs a right click, so it does not work on touch screens yet.

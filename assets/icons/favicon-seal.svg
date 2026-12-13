@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sand Stratagem Seal">
+  <rect x="2" y="2" width="60" height="60" rx="9" fill="#b83025" stroke="#801e16" stroke-width="3"/>
+  <path d="M21 13 L52 18 L43 26 L52 34 L21 36 Z" fill="#f1e9d6"/>
+  <line x1="21" y1="11" x2="21" y2="49" stroke="#f1e9d6" stroke-width="4.8" stroke-linecap="round"/>
+  <path d="M10 51 Q31 41 54 52" fill="none" stroke="#f1e9d6" stroke-width="4.8" stroke-linecap="round"/>
+</svg>

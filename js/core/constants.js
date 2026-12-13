@@ -1,7 +1,5 @@
-/**
- * Core game constants, unit archetypes, terrain modifiers, colors, and stratagem definitions.
- * All display labels are referenced via i18n keys (zero hardcoded UI strings).
- */
+// Core game constants, unit archetypes, terrain modifiers, colors, and stratagem definitions.
+// All display labels are referenced via i18n keys (zero hardcoded UI strings).
 
 export const GRID_COLS = 14;
 export const GRID_ROWS = 9;

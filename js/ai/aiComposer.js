@@ -1,8 +1,6 @@
-/**
- * Dynamic Enemy Army Composer (aiComposer.js).
- * Drafts a budget-constrained Chu army roster from a chosen doctrine with ±15% variance
- * so players can never memorize a single static counter-composition.
- */
+// Dynamic Enemy Army Composer (aiComposer.js).
+// Drafts a budget-constrained Chu army roster from a chosen doctrine with ±15% variance
+// so players can never memorize a single static counter-composition.
 
 import { UNIT_STATS, UNIT_TYPES } from '../core/constants.js';
 
@@ -12,13 +10,11 @@ const DEFENDER_UNIT_POOL = [
   UNIT_TYPES.CAVALRY,
 ];
 
-/**
- * Generates an array of unit type strings representing the drafted Chu army.
- * @param {number} enemyBudget - Total gold budget allocated to Chu for this stage.
- * @param {object} doctrine - Doctrine object from aiDoctrine.js.
- * @param {import('../core/rng.js').SeededRNG} rng - Seeded PRNG instance.
- * @returns {{ roster: string[], spentGold: number, counts: Record<string, number> }}
- */
+// Generates an array of unit type strings representing the drafted Chu army.
+// @param {number} enemyBudget - Total gold budget allocated to Chu for this stage.
+// @param {object} doctrine - Doctrine object from aiDoctrine.js.
+// @param {import('../core/rng.js').SeededRNG} rng - Seeded PRNG instance.
+// @returns {{ roster: string[], spentGold: number, counts: Record<string, number> }}
 export function composeEnemyArmy(enemyBudget, doctrine, rng) {
   const baseWeights = doctrine.composition;
   const variedWeights = {};

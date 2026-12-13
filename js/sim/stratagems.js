@@ -1,7 +1,5 @@
-/**
- * Han Xin Active Stratagems logic module.
- * Handles Decoy Banner, Four-Sided Ambush, and Songs of Chu.
- */
+// Han Xin Active Stratagems logic module.
+// Handles Decoy Banner, Four-Sided Ambush, and Songs of Chu.
 
 import { FACTIONS, STRATAGEMS, TERRAIN } from '../core/constants.js';
 
@@ -25,19 +23,15 @@ export class StratagemManager {
     return Boolean(STRATAGEMS[id]) && !this.used[id];
   }
 
-  /**
-   * Stores previous-tick wave elapsed times for render interpolation.
-   */
+  // Stores previous-tick wave elapsed times for render interpolation.
   snapshotForRender() {
     for (const wave of this.chuSongsWaves) {
       wave.prevElapsed = wave.elapsed;
     }
   }
 
-  /**
-   * Triggers a stratagem on the live BattleEngine.
-   * @returns {boolean} true if successfully activated.
-   */
+  // Triggers a stratagem on the live BattleEngine.
+  // @returns {boolean} true if successfully activated.
   activate(id, targetPos, engine) {
     if (!this.canUse(id)) return false;
     const def = STRATAGEMS[id];

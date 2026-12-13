@@ -1,7 +1,5 @@
-/**
- * 5 Chu Tactical Doctrines governing army composition weights,
- * spatial placement utility modifiers, and localized scout intelligence keys.
- */
+// 5 Chu Tactical Doctrines governing army composition weights,
+// spatial placement utility modifiers, and localized scout intelligence keys.
 
 import { UNIT_TYPES } from '../core/constants.js';
 
