@@ -1,103 +1,97 @@
 # Sand Stratagem
 
-A small tactics game set in the Chu–Han Contention (206 to 202 BCE). You play Han Xin's army: buy troops, decide how long to starve the fortress, place your units, then watch the battle play out and use three one-shot stratagems to turn it.
+A browser tactics game about planning a siege. You command Han Xin's army in the Chu–Han Contention (206 to 202 BCE): spend gold and provisions, deploy on a 14×9 war table, then watch the battle resolve and intervene with three one-shot stratagems.
 
-Plain HTML, CSS and JavaScript (ES modules), drawn on a 2D canvas, with sound synthesized through the Web Audio API. No dependencies and no build step. The interface is available in Vietnamese and English.
+Written in vanilla JavaScript with **no runtime dependencies and no build step**: Canvas 2D for rendering, the Web Audio API for synthesized sound, and a seeded enemy AI.
 
-## Run it
+> **Status: early development.** The core loop is playable. Art, renderer and online features are still ahead, see the [roadmap](#roadmap).
 
-ES modules do not load from `file://`, so serve the folder over HTTP:
+## Highlights
+
+- **Seeded enemy AI.** A seed such as `CHU-7492` reproduces the same doctrine, army and placement, so a scenario can be replayed.
+- **Utility-based deployment.** Every legal tile is scored, then one is sampled from the best five, so the defense stays coherent without being memorizable.
+- **Morale, not only hit points.** Flanking, losses and breached gates break units, and a rout can spread to its neighbours.
+- **Terrain that changes decisions.** Forests hide, hills extend range, walls shelter crossbowmen, and a river at your back removes the option to flee.
+- **Bilingual.** Vietnamese and English, switchable mid-battle.
+
+## Quick start
+
+ES modules need HTTP, so serve the folder:
 
 ```bash
+git clone https://github.com/aansensei/Sand_Stratagem.git
+cd Sand_Stratagem
 python -m http.server 8080
 ```
 
-or
+Open `http://localhost:8080`. `npx serve .` works too.
 
-```bash
-npx serve .
-```
+## Gameplay
 
-Then open `http://localhost:8080`.
-
-## How a battle works
-
-### 1. Logistics
-
-Each campaign gives you gold and provisions. Gold buys units. Every unit also eats provisions, and running below zero lowers your army's starting morale.
-
-- **Besiege** for 0 to 3 days. Each day removes 15% of gate HP and 10 points of enemy morale, and costs extra provisions (35% of your army's upkeep).
-- **Scout** for 25 gold to reveal enemies hidden before deployment.
-
-### 2. Deployment
-
-Place units on the left side of a 14×9 grid. Click to place, drag to move, right-click to recall.
-
-A unit with a river directly behind it is on **Death Ground**: +35% attack, cannot rout, takes 15% more damage.
-
-### 3. Battle
-
-Units move and fight on their own. Pause, run at 1× or 2×, or press Space. Each stratagem can be used once per battle.
-
-| Stratagem | Effect |
+| Phase | What you decide |
 |---|---|
-| Feint at Chencang | A decoy banner draws nearby Chu units for 6 seconds |
-| Ambush from All Sides | Units in forests or on the flanks move 50% faster and hit morale harder for 5 seconds |
-| Songs of Chu | Drains enemy morale in an area, more on wounded or besieged troops |
+| Logistics | Which units to buy, how many days to besiege (0 to 3), whether to pay for scouts |
+| Deployment | Where each unit starts on the western side of the table |
+| Battle | When and where to spend each stratagem, at 1× or 2× speed |
 
-You win by taking the Chu command flag or by breaking every enemy unit.
-
-## Units
+You win by taking the Chu command flag or by breaking the whole garrison.
 
 | Unit | Gold | Provisions | Role |
 |---|---|---|---|
-| Shield Infantry | 25 | 10 | Blocks arrows for itself and neighbors, stops head-on cavalry |
-| Heavy Cavalry | 50 | 20 | Fast; flank and rear charges break morale |
-| Crossbowmen | 35 | 10 | Long range, stronger on hills and walls, weak in melee |
-| Siege Ram | 75 | 15 | Destroys gates |
+| Shield Infantry | 25 | 10 | Covers allies from arrows, braces against head-on cavalry |
+| Heavy Cavalry | 50 | 20 | Flank and rear charges shatter morale |
+| Crossbowmen | 35 | 10 | Long range, strongest on hills and walls |
+| Siege Ram | 75 | 15 | Breaks gates |
 
-## Terrain
-
-| Tile | Effect |
+| Stratagem | Effect |
 |---|---|
-| Plain | None |
-| River | Impassable, can put a unit on Death Ground |
-| Ford | Crossable, slow, slightly more exposed to arrows |
-| Forest | Hides units, reduces arrow damage, slows cavalry and rams |
-| Hill | More range and damage for archers, downhill bonus in melee |
-| Wall | Only archers can stand on it |
-| Gate | Blocks the way until destroyed |
+| Feint at Chencang | A phantom banner pulls nearby defenders for 6 seconds |
+| Ambush from All Sides | Hidden and flanking troops surge and strike harder for 5 seconds |
+| Songs of Chu | Drains morale in an area, more on wounded or besieged troops |
 
 ## Enemy AI
 
-Every battle has a seed such as `CHU-7492`. The same seed produces the same map (in the random skirmish), doctrine, army and enemy placement.
+The defender is generated in three stages, each with its own forked random stream:
 
-- `js/ai/aiDoctrine.js` picks one of five defensive doctrines.
-- `js/ai/aiComposer.js` spends the stage budget on an army that fits the doctrine.
-- `js/ai/aiDeployer.js` scores every legal tile (terrain, chokepoints, elevation, synergy, crowding) and samples from the best ones.
+```mermaid
+flowchart LR
+    S[Battle seed] --> D[Doctrine]
+    D --> C[Army composer]
+    C --> P[Deployer]
+    P --> R[Scout report]
+```
 
-## Project layout
+1. **Doctrine** ([aiDoctrine.js](js/ai/aiDoctrine.js)). One of five styles: Iron Wall, Hammer and Anvil, Kill Zone, Xiang Yu's Vanguard, Deceptive Trap. Each sets unit mix and behavior weights.
+2. **Composer** ([aiComposer.js](js/ai/aiComposer.js)). Spends the stage budget with ±15% variance on the mix, always fields at least one infantry and one crossbowman, and corrects toward the target ratios as it drafts.
+3. **Deployer** ([aiDeployer.js](js/ai/aiDeployer.js)). Scores tiles by `terrain + chokepoint + elevation + doctrine + synergy - crowding`, then applies softmax sampling over the top five. The doctrine sets the temperature.
+
+The scout report is derived from the finished placement, so the intelligence you buy is never wrong.
+
+## Architecture
 
 ```text
 index.html
 css/style.css
 js/
-  main.js            state machine, input, UI
-  core/              constants, i18n, seeded RNG
-  data/stages.js     three campaign maps and the skirmish generator
-  ai/                doctrine, army composition, deployment
-  sim/               battle engine and stratagems
-  render/            board, units, effects, icons
-  audio/             synthesized sound
+  main.js        state machine, input, UI
+  core/          constants, i18n, seeded RNG
+  data/          campaign maps and skirmish generator
+  ai/            doctrine, composition, deployment
+  sim/           battle engine and stratagems
+  render/        board, units, effects, icons
+  audio/         synthesized sound
 ```
 
-## Known limitations
-
-- The battle steps by frame time, so the same setup can end differently on different machines. Server-verified scores need a fixed time step first.
-- There are no automated tests.
+The simulation in `sim/` has no DOM or canvas code and reports to the rest of the game through event listeners, so it can run headless under Node.
 
 ## Roadmap
 
-- A custom art set, logo and favicons
-- WebGL rendering
-- A daily challenge with a shared seed, replays and a leaderboard, served by a Cloudflare Worker with a D1 database
+- [ ] Fixed time step, so that the same inputs always give the same battle
+- [ ] Automated tests for the simulation and AI
+- [ ] Original art set, logo and favicons
+- [ ] WebGL sand table
+- [ ] Daily challenge with replays and a leaderboard on Cloudflare Workers and D1
+
+## Known limitations
+
+The AI setup is reproducible from the seed, but the battle itself currently advances by frame time and can end differently on different machines.
