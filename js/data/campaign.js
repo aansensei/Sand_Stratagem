@@ -47,7 +47,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.baoxie.brief",
     "playerGold": 1080,
     "playerProvisions": 691,
-    "enemyBudget": 920,
+    "enemyBudget": 1480,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -110,7 +110,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chencang.brief",
     "playerGold": 1220,
     "playerProvisions": 781,
-    "enemyBudget": 960,
+    "enemyBudget": 930,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE",
@@ -179,7 +179,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.yongcheng.brief",
     "playerGold": 1093,
     "playerProvisions": 700,
-    "enemyBudget": 1163,
+    "enemyBudget": 1400,
     "allowedDoctrines": [
       "HAMMER_AND_ANVIL",
       "IRON_WALL"
@@ -248,7 +248,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.feiqiu.brief",
     "playerGold": 1256,
     "playerProvisions": 804,
-    "enemyBudget": 1064,
+    "enemyBudget": 1170,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -391,7 +391,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.hanyuan_island.brief",
     "playerGold": 1317,
     "playerProvisions": 843,
-    "enemyBudget": 1116,
+    "enemyBudget": 1560,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -465,7 +465,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.linjin_bluff.brief",
     "playerGold": 1507,
     "playerProvisions": 964,
-    "enemyBudget": 1142,
+    "enemyBudget": 1370,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "HAMMER_AND_ANVIL"
@@ -539,7 +539,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.anyi_ridge.brief",
     "playerGold": 1378,
     "playerProvisions": 882,
-    "enemyBudget": 1168,
+    "enemyBudget": 1280,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL",
@@ -616,7 +616,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.pingyang_road.brief",
     "playerGold": 1409,
     "playerProvisions": 902,
-    "enemyBudget": 1194,
+    "enemyBudget": 1400,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "HAMMER_AND_ANVIL"
@@ -816,7 +816,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jingxing.brief",
     "playerGold": 1645,
     "playerProvisions": 1053,
-    "enemyBudget": 1246,
+    "enemyBudget": 1740,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "KILL_ZONE",
@@ -897,7 +897,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.taihang_defile.brief",
     "playerGold": 1501,
     "playerProvisions": 961,
-    "enemyBudget": 1272,
+    "enemyBudget": 1400,
     "allowedDoctrines": [
       "KILL_ZONE",
       "DECEPTIVE_TRAP"
@@ -1003,7 +1003,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaocheng_depot.brief",
     "playerGold": 1713,
     "playerProvisions": 1096,
-    "enemyBudget": 1298,
+    "enemyBudget": 1560,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -1109,7 +1109,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.juyong_palisade.brief",
     "playerGold": 1562,
     "playerProvisions": 1000,
-    "enemyBudget": 1324,
+    "enemyBudget": 1590,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -1327,7 +1327,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.lixia_gate.brief",
     "playerGold": 1624,
     "playerProvisions": 1039,
-    "enemyBudget": 1376,
+    "enemyBudget": 1930,
     "allowedDoctrines": [
       "IRON_WALL",
       "HAMMER_AND_ANVIL"
@@ -1441,7 +1441,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jishui_dyke.brief",
     "playerGold": 1851,
     "playerProvisions": 1185,
-    "enemyBudget": 1402,
+    "enemyBudget": 2520,
     "allowedDoctrines": [
       "IRON_WALL",
       "DECEPTIVE_TRAP"
@@ -1589,7 +1589,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.linzi_crossroads.brief",
     "playerGold": 1685,
     "playerProvisions": 1078,
-    "enemyBudget": 1428,
+    "enemyBudget": 1710,
     "allowedDoctrines": [
       "KILL_ZONE",
       "DECEPTIVE_TRAP"
@@ -1696,7 +1696,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaomi_ford.brief",
     "playerGold": 1919,
     "playerProvisions": 1228,
-    "enemyBudget": 1454,
+    "enemyBudget": 2330,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -1798,7 +1798,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.weishui_dam.brief",
     "playerGold": 2891,
     "playerProvisions": 1850,
-    "enemyBudget": 2450,
+    "enemyBudget": 3920,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "HAMMER_AND_ANVIL"
@@ -2043,7 +2043,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gucheng_night.brief",
     "playerGold": 1988,
     "playerProvisions": 1272,
-    "enemyBudget": 1506,
+    "enemyBudget": 3310,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "HAMMER_AND_ANVIL"
@@ -2131,7 +2131,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chengfu_chase.brief",
     "playerGold": 1808,
     "playerProvisions": 1157,
-    "enemyBudget": 1532,
+    "enemyBudget": 2150,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "XIANG_YU_VANGUARD"
@@ -2259,7 +2259,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.dongcheng_mist.brief",
     "playerGold": 2057,
     "playerProvisions": 1316,
-    "enemyBudget": 1558,
+    "enemyBudget": 2180,
     "allowedDoctrines": [
       "KILL_ZONE",
       "XIANG_YU_VANGUARD"
@@ -2365,7 +2365,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaixia.brief",
     "playerGold": 2891,
     "playerProvisions": 1850,
-    "enemyBudget": 2450,
+    "enemyBudget": 2940,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "IRON_WALL",
