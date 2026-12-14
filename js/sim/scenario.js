@@ -8,6 +8,12 @@ import { selectDoctrineForStage } from '../ai/aiDoctrine.js';
 import { composeEnemyArmy } from '../ai/aiComposer.js';
 import { deployEnemyArmy } from '../ai/aiDeployer.js';
 import { BattleEngine } from './battleEngine.js';
+import { CampaignEngine } from './campaignEngine.js';
+
+// Campaign stages fight under the defender AI and field mechanics, other stages under the base rules.
+export function createEngine(options) {
+  return options.stage.campaign ? new CampaignEngine(options) : new BattleEngine(options);
+}
 
 export function buildScenario(stageId, seed) {
   const rng = new SeededRNG(seed);
@@ -37,7 +43,7 @@ export function runBattleScenario({
   listeners = {},
 }) {
   const { stage, doctrine, chuPlan } = buildScenario(stageId, seed);
-  const engine = new BattleEngine({
+  const engine = createEngine({
     stage,
     hanDeployments,
     chuDeployments: chuPlan.placements,

@@ -318,8 +318,19 @@ export function drawGates(g, gates, proj, density) {
   const { c } = proj;
   for (const gt of gates) {
     const [x, y] = proj.center(gt.col, gt.row);
+    // A gate swung open for a sally is drawn faint, with a gold arc that shrinks until it shuts.
+    const open = !gt.breached && gt.sallyOpenTimer > 0;
+    g.globalAlpha = open ? 0.45 : 1;
     g.drawImage(gateSprite(c, density, gt.breached), x - c * 1.2, y - c * 1.4, c * 2.4, c * 2.4);
+    g.globalAlpha = 1;
     if (gt.breached) continue;
+    if (open) {
+      g.strokeStyle = `rgb(${GOLD})`;
+      g.lineWidth = Math.max(2.5, c * 0.07);
+      g.beginPath();
+      g.arc(x, y, c * 0.56, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * gt.sallyOpenTimer) / 3);
+      g.stroke();
+    }
     const ratio = Math.max(0, Math.min(1, gt.hp / gt.maxHp));
     g.lineCap = 'round';
     g.lineWidth = Math.max(4, c * 0.11);

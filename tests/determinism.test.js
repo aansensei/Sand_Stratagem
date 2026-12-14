@@ -6,7 +6,7 @@ import {
   UNIT_TYPES,
 } from '../js/core/constants.js';
 import { BattleEngine } from '../js/sim/battleEngine.js';
-import { buildScenario, runBattleScenario } from '../js/sim/scenario.js';
+import { buildScenario, runBattleScenario, createEngine } from '../js/sim/scenario.js';
 
 const SAMPLE_HAN = [
   { id: 'han_1', faction: FACTIONS.HAN, type: UNIT_TYPES.INFANTRY, col: 4, row: 3 },
@@ -33,7 +33,7 @@ function snapshotUnits(engine) {
 
 function runWithFrameDeltas(config, frameDeltas, battleSpeed = 1) {
   const { stage, doctrine, chuPlan } = buildScenario(config.stageId, config.seed);
-  const engine = new BattleEngine({
+  const engine = createEngine({
     stage,
     hanDeployments: config.hanDeployments,
     chuDeployments: chuPlan.placements,

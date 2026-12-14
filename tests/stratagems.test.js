@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FACTIONS, UNIT_TYPES } from '../js/core/constants.js';
 import { BattleEngine } from '../js/sim/battleEngine.js';
-import { buildScenario, runBattleScenario } from '../js/sim/scenario.js';
+import { buildScenario, createEngine, runBattleScenario } from '../js/sim/scenario.js';
 
 const HAN_FORCE = [
   { id: 'han_1', faction: FACTIONS.HAN, type: UNIT_TYPES.INFANTRY, col: 4, row: 4 },
@@ -13,7 +13,7 @@ const HAN_FORCE = [
 
 test('live stratagem activations are logged by tick and replay identically', () => {
   const { stage, doctrine, chuPlan } = buildScenario('gaixia', 'CHU-9012');
-  const liveEngine = new BattleEngine({
+  const liveEngine = createEngine({
     stage,
     hanDeployments: HAN_FORCE,
     chuDeployments: chuPlan.placements,

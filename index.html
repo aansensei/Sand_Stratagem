@@ -108,7 +108,7 @@
       <h2 class="topbar-title" data-i18n="campaign.title"></h2>
     </header>
     <div class="sheet-stage">
-      <div class="handscroll" id="stage-cards"></div>
+      <div class="ink-sheet camp-sheet" id="campaign-board"></div>
     </div>
   </section>
 
@@ -230,6 +230,7 @@
                 <button class="ink-btn more-close" data-i18n="common.close"></button>
               </div>
               <p class="small-note" id="logistics-brief"></p>
+              <div id="siege-block">
               <div class="row-between">
                 <span class="section-label" data-i18n="logistics.besiege_label"></span>
                 <strong id="besiege-days-label"></strong>
@@ -241,6 +242,7 @@
                 <button class="day-btn" data-days="3">3</button>
               </div>
               <p class="small-note" id="besiege-effect-text"></p>
+              </div>
               <button class="ink-btn han" id="btn-scout"></button>
               <p class="scout-report" id="scout-intel-text"></p>
               <div class="pair">
@@ -297,6 +299,7 @@
             <div class="strat-list" id="stratagem-list"></div>
           </div>
           <div class="ledger-bottom">
+            <button class="ink-btn han hidden" id="btn-dam" type="button"></button>
             <button class="cta-brush danger" id="btn-retreat">
               <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
               <span data-i18n="battle.retreat"></span>
@@ -315,6 +318,8 @@
           <div class="result-rank" id="result-rank"></div>
         </div>
         <p id="result-reason"></p>
+        <p class="result-line hidden" id="result-line"></p>
+        <ul class="seal-goals hidden" id="result-seals"></ul>
         <div class="doctrine-reveal">
           <div class="stat-label" data-i18n="result.doctrine_revealed"></div>
           <strong id="result-doctrine-name"></strong>
@@ -346,6 +351,14 @@
   <div class="pair">
     <button class="ink-btn" id="btn-confirm-cancel" data-i18n="common.cancel"></button>
     <button class="ink-btn chu" id="btn-confirm-ok" data-i18n="common.confirm"></button>
+  </div>
+</dialog>
+
+<dialog id="briefing-dialog" aria-labelledby="briefing-title">
+  <div class="briefing-body" id="briefing-body"></div>
+  <div class="pair">
+    <button class="ink-btn" id="btn-brief-close" data-i18n="campaign.close"></button>
+    <button class="ink-btn han" id="btn-brief-enter" data-i18n="campaign.brief.enter"></button>
   </div>
 </dialog>
 

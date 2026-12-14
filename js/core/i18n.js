@@ -2,6 +2,8 @@
 // Saves preference in localStorage (default `vi`), updates DOM attributes live,
 // and notifies subscribers (Canvas HUD, active modals, floating combat text) without reset.
 
+import { CAMPAIGN_STRINGS } from '../data/campaignStrings.js';
+
 const STORAGE_KEY = 'sand_stratagem_lang';
 
 export const DICTIONARY = {
@@ -16,7 +18,7 @@ export const DICTIONARY = {
     'common.close': 'Đóng',
     'common.more': 'Thêm',
     'menu.campaign': 'Chiến Dịch',
-    'menu.campaign_desc': 'Ba trận công thành trên sa bàn.',
+    'menu.campaign_desc': 'Hai mươi bốn trận công thành, hạ xong trận này mới mở trận kế.',
     'menu.skirmish': 'Diễn Tập Sa Bàn',
     'menu.skirmish_desc': 'Sa bàn sinh theo mã thế trận, quân Sở tự bày binh.',
     'menu.guide': 'Binh Pháp Nhập Môn',
@@ -91,7 +93,7 @@ export const DICTIONARY = {
     'unit.infantry.name': 'Khiên Bộ Binh',
     'unit.infantry.role': 'Giáp dày, chắn tên cho đồng minh, giữ cửa ải & chống kỵ binh xung phong trực diện.',
     'unit.cavalry.name': 'Thiết Kỵ Binh',
-    'unit.cavalry.role': 'Cơ động cao, đánh thọc sườn gây +60% chấn động sĩ khí. Tốn gấp đôi lương thảo.',
+    'unit.cavalry.role': 'Cơ động cao, đánh thọc sườn gây +85% chấn động sĩ khí. Tốn gấp đôi lương thảo.',
     'unit.archer.name': 'Nỏ Cung Thủ',
     'unit.archer.role': 'Tầm bắn xa, tăng mạnh uy lực trên Đồi Cao & Tường Thành. Rất yếu khi cận chiến.',
     'unit.siege_ram.name': 'Xung Xa',
@@ -139,9 +141,9 @@ export const DICTIONARY = {
     'terrain.forest.name': 'Rừng Rậm',
     'terrain.forest.desc': 'Ẩn thân khỏi địch (>2 ô), giảm 30% sát thương tên, làm chậm Thiết Kỵ.',
     'terrain.hill.name': 'Đồi Cao',
-    'terrain.hill.desc': 'Nỏ Cung +25% tầm bắn và +20% sát thương. Kỵ binh xung phong xuống dốc mạnh hơn.',
+    'terrain.hill.desc': 'Nỏ Cung +25% tầm bắn và +25% sát thương. Kỵ binh xung phong xuống dốc mạnh hơn.',
     'terrain.wall.name': 'Tường Thành',
-    'terrain.wall.desc': 'Chặn đường tiến quân. Cung thủ đứng trên tường được +25% tầm, +20% công và giảm 35% tên địch.',
+    'terrain.wall.desc': 'Chặn đường tiến quân. Cung thủ đứng trên tường được +30% tầm, +30% công và giảm 55% tên địch.',
     'terrain.gate.name': 'Cổng Thành',
     'terrain.gate.desc': 'Cửa vào nội thành. Cần Xung Xa phá vỡ để tiến vào đoạt Soái Kỳ.',
 
@@ -237,7 +239,7 @@ export const DICTIONARY = {
     'common.close': 'Close',
     'common.more': 'More',
     'menu.campaign': 'Campaign',
-    'menu.campaign_desc': 'Three sieges on the war table.',
+    'menu.campaign_desc': 'Twenty four sieges. Each victory opens the next one.',
     'menu.skirmish': 'Skirmish',
     'menu.skirmish_desc': 'A seeded war table with its own Chu garrison.',
     'menu.guide': 'How to Play',
@@ -312,7 +314,7 @@ export const DICTIONARY = {
     'unit.infantry.name': 'Shield Infantry',
     'unit.infantry.role': 'Heavy frontal armor, shields nearby allies from arrows, holds chokepoints & braces against cavalry.',
     'unit.cavalry.name': 'Heavy Cavalry',
-    'unit.cavalry.role': 'Fast flanker with +60% morale shock on flank/rear charges. Costs 2x provisions upkeep.',
+    'unit.cavalry.role': 'Fast flanker with +85% morale shock on flank/rear charges. Costs 2x provisions upkeep.',
     'unit.archer.name': 'Crossbowmen',
     'unit.archer.role': 'Long range with strong bonuses on Hills & Walls. Fragile if caught in melee.',
     'unit.siege_ram.name': 'Siege Ram',
@@ -360,9 +362,9 @@ export const DICTIONARY = {
     'terrain.forest.name': 'Forest',
     'terrain.forest.desc': 'Conceals units (>2 tiles away), reduces arrow damage by 30%, slows Heavy Cavalry.',
     'terrain.hill.name': 'High Ground',
-    'terrain.hill.desc': 'Archers gain +25% range and +20% damage. Grants downhill charge bonus.',
+    'terrain.hill.desc': 'Archers gain +25% range and +25% damage. Grants downhill charge bonus.',
     'terrain.wall.name': 'Fortress Wall',
-    'terrain.wall.desc': 'Blocks movement. Archers atop walls gain +25% range, +20% damage, and 35% arrow cover.',
+    'terrain.wall.desc': 'Blocks movement. Archers atop walls gain +30% range, +30% damage, and 55% arrow cover.',
     'terrain.gate.name': 'City Gate',
     'terrain.gate.desc': 'Blocks access to the inner fortress. Breach with a Siege Ram to reach the Command Flag.',
 
@@ -535,6 +537,8 @@ class I18nManager {
     });
   }
 }
+
+for (const lang of ['vi', 'en']) Object.assign(DICTIONARY[lang], CAMPAIGN_STRINGS[lang]);
 
 export const i18n = new I18nManager();
 export const t = (key, params) => i18n.t(key, params);

@@ -20,10 +20,13 @@ import {
 } from './core/constants.js';
 import { i18n, t } from './core/i18n.js';
 import { createSeedCode } from './core/rng.js';
-import { STAGES } from './data/stages.js';
+import { CAMPAIGN_STAGES } from './data/campaign.js';
 import { DOCTRINES } from './ai/aiDoctrine.js';
-import { BattleEngine, isDeathGroundTile } from './sim/battleEngine.js';
-import { buildScenario } from './sim/scenario.js';
+import { isDeathGroundTile } from './sim/battleEngine.js';
+import { buildScenario, createEngine } from './sim/scenario.js';
+import { isUnlocked, judgeSeals, loadProgress, recordVictory, resetProgress, stageIndex } from './core/progress.js';
+import { renderBriefing, renderCampaign } from './ui/campaignScreen.js';
+import { drawMechanics, drawNight } from './render/mechanics.js';
 import {
   createProjection,
   drawCellMark,
@@ -48,7 +51,7 @@ const RESULT_DELAY_MS = 1100;
 const PEEK_MS = 2400;
 const SETTINGS_KEY = 'sand_stratagem_settings';
 const SEED_PATTERN = /^[A-Z0-9-]{3,12}$/;
-const CAMPAIGN = STAGES.filter((s) => !s.procedural);
+const FULL_UNLOCKS = { units: UNIT_ORDER, stratagems: Object.keys(STRATAGEMS), scouts: true, besiege: true };
 const GUIDE_TERRAIN = [TERRAIN.FOREST, TERRAIN.HILL, TERRAIN.RIVER, TERRAIN.FORD, TERRAIN.WALL, TERRAIN.GATE];
 
 const $ = (id) => document.getElementById(id);
@@ -76,7 +79,11 @@ class WarTableApp {
   constructor() {
     this.screen = 'menu';
     this.state = GAME_STATES.MENU;
-    this.stageId = STAGES[0].id;
+    this.stageId = CAMPAIGN_STAGES[0].id;
+    this.progress = loadProgress();
+    this.unlocks = FULL_UNLOCKS;
+    this.pendingStage = null;
+    this.lastSeals = null;
     this.seed = createSeedCode('CHU');
     this.skirmishSeed = createSeedCode('CHU');
 
@@ -118,6 +125,7 @@ class WarTableApp {
     this.boardStage = $('board-stage');
     this.pauseDialog = $('pause-dialog');
     this.confirmDialog = $('confirm-dialog');
+    this.briefingDialog = $('briefing-dialog');
 
     this.board = new BoardView(this.boardStage, $('war-canvas'), {
       onTap: (cell) => this._tapCell(cell),
@@ -176,11 +184,12 @@ class WarTableApp {
     else this.scene.start();
 
     if (name === 'skirmish') this._renderSkirmish();
+    if (name === 'campaign') this._renderCampaign();
     if (name === 'settings') this._syncSettings();
 
     const focus = {
       menu: '.menu-item.on',
-      campaign: '.stage-stop',
+      campaign: '.camp-node.open, .camp-node:not(:disabled)',
       skirmish: '#btn-skirmish-enter',
       guide: '.back-btn',
       settings: '.back-btn',
@@ -192,6 +201,7 @@ class WarTableApp {
 
   goBack() {
     if (this.confirmDialog.open) return this._answerConfirm(false);
+    if (this.briefingDialog.open) return this.briefingDialog.close();
     if (this.pauseDialog.open) return this._resume();
 
     if (this.screen === 'war') {
@@ -321,9 +331,17 @@ class WarTableApp {
     $('btn-replay-same').addEventListener('click', () => this._startStage(this.stageId, this.seed));
     $('btn-replay-new').addEventListener('click', () => this._startStage(this.stageId, createSeedCode('CHU')));
     $('btn-next-stage').addEventListener('click', () => {
-      const index = STAGES.findIndex((s) => s.id === this.stageId);
-      this._startStage(STAGES[(index + 1) % STAGES.length].id, createSeedCode('CHU'));
+      const next = CAMPAIGN_STAGES[stageIndex(this.stageId) + 1];
+      if (!next) return;
+      this._leaveWar('campaign');
+      this._openBriefing(next.id);
     });
+    $('btn-brief-enter').addEventListener('click', () => {
+      this.briefingDialog.close();
+      soundEngine.playGong();
+      this._startStage(this.pendingStage, createSeedCode('CHU'));
+    });
+    $('btn-brief-close').addEventListener('click', () => this.briefingDialog.close());
     $('btn-result-menu').addEventListener('click', () => this._leaveWar('menu'));
 
     $('btn-confirm-ok').addEventListener('click', () => this._answerConfirm(true));
@@ -347,7 +365,7 @@ class WarTableApp {
     });
 
     // Back gestures that arrive as a dialog cancel follow the same path as Escape.
-    for (const dialog of [this.pauseDialog, this.confirmDialog]) {
+    for (const dialog of [this.pauseDialog, this.confirmDialog, this.briefingDialog]) {
       dialog.addEventListener('cancel', (e) => {
         e.preventDefault();
         this.goBack();
@@ -381,6 +399,12 @@ class WarTableApp {
         this._updateLogisticsUI();
         soundEngine.playTokenPlace();
       });
+    });
+    $('btn-dam').addEventListener('click', () => {
+      if (this.engine?.activateStratagem('DAM')) {
+        soundEngine.playGateBreach();
+        this._updateBattleUI();
+      }
     });
     $('btn-to-deploy').addEventListener('click', () => {
       if (this._getTotalRecruited() === 0) return;
@@ -682,6 +706,7 @@ class WarTableApp {
           <button class="step-btn step-plus">+</button>
         </div>`;
       const refs = {
+        root: row,
         name: row.querySelector('.unit-name'),
         cost: row.querySelector('.unit-cost'),
         role: row.querySelector('.unit-role'),
@@ -734,6 +759,7 @@ class WarTableApp {
     $('btn-toggle-ledger').textContent = t(this.ledgerHidden ? 'war.show_ledger' : 'war.hide_ledger');
     $('menu-seed').textContent = this.skirmishSeed;
     this._renderCampaign();
+    if (this.briefingDialog.open) this._fillBriefing();
     this._renderGuide();
     this._syncSettings();
     this._syncHeader();
@@ -746,25 +772,27 @@ class WarTableApp {
   }
 
   _renderCampaign() {
-    const list = $('stage-cards');
-    list.innerHTML = '';
-    for (const s of CAMPAIGN) {
-      const card = document.createElement('button');
-      card.className = 'stage-stop';
-      card.innerHTML = `
-        <span class="stage-sub">${t(s.subtitleKey)}</span>
-        <span class="stage-name">${t(s.nameKey)}</span>
-        <span class="stage-brief">${t(s.briefKey)}</span>
-        <span class="stage-meta">
-          <span>${t('hud.gold')} <strong>${s.playerGold}</strong></span>
-          <span>${t('hud.provisions')} <strong>${s.playerProvisions}</strong></span>
-        </span>`;
-      card.addEventListener('click', () => {
-        soundEngine.playGong();
-        this._startStage(s.id, createSeedCode('CHU'));
-      });
-      list.appendChild(card);
-    }
+    renderCampaign($('campaign-board'), this.progress, {
+      onPick: (id) => this._openBriefing(id),
+      onReset: () =>
+        this._confirm('confirm.reset_campaign', () => {
+          this.progress = resetProgress();
+          this._renderCampaign();
+        }),
+    });
+  }
+
+  _openBriefing(id) {
+    if (!isUnlocked(this.progress, id)) return;
+    this.pendingStage = id;
+    this._fillBriefing();
+    this.briefingDialog.showModal();
+    $('briefing-body').scrollTop = 0;
+    $('btn-brief-enter').focus({ preventScroll: true });
+  }
+
+  _fillBriefing() {
+    renderBriefing($('briefing-body'), CAMPAIGN_STAGES[stageIndex(this.pendingStage)], this.progress);
   }
 
   _renderGuide() {
@@ -833,6 +861,9 @@ class WarTableApp {
     this.peek = null;
     this.cursor = { col: 3, row: 4 };
     this.returnToPause = false;
+    this.lastSeals = null;
+    this.unlocks = this.stage.campaign?.unlocks ?? FULL_UNLOCKS;
+    this.battleHud.setAllowed(this.unlocks.stratagems);
 
     this._seedDefaultStarterRoster();
     this._applyBesiegePreviewToGates();
@@ -849,8 +880,13 @@ class WarTableApp {
       UNIT_TYPES.SIEGE_RAM,
       UNIT_TYPES.CAVALRY,
     ];
+    // Campaign battles also spend the spare gold on foot and crossbow while the grain lasts.
+    if (this.stage.campaign) starter.push(UNIT_TYPES.ARCHER, UNIT_TYPES.INFANTRY, UNIT_TYPES.INFANTRY);
     for (const type of starter) {
-      if (this._getRemainingGold() >= UNIT_STATS[type].goldCost) this.recruited[type]++;
+      const { goldCost, provisionsCost } = UNIT_STATS[type];
+      if (!this.unlocks.units.includes(type) || this._getRemainingGold() < goldCost) continue;
+      if (this.stage.campaign && this._getRemainingProvisions() < provisionsCost) continue;
+      this.recruited[type]++;
     }
   }
 
@@ -938,6 +974,8 @@ class WarTableApp {
     $('res-prov-pill').classList.toggle('starving', remProv < 0);
     $('starving-warning').classList.toggle('hidden', remProv >= 0);
 
+    $('siege-block').classList.toggle('hidden', !this.unlocks.besiege);
+    $('btn-scout').classList.toggle('hidden', !this.unlocks.scouts);
     $('scout-intel-text').textContent = t(this.chuPlan.scoutHintKey);
     const scoutBtn = $('btn-scout');
     scoutBtn.textContent = this.scouted
@@ -947,6 +985,9 @@ class WarTableApp {
 
     for (const type of UNIT_ORDER) {
       const row = this.recruitRows[type];
+      const available = this.unlocks.units.includes(type);
+      row.root.classList.toggle('hidden', !available);
+      this.reserveChips[type].button.classList.toggle('hidden', !available);
       row.count.textContent = this.recruited[type];
       row.minus.disabled = this.recruited[type] <= 0;
       row.plus.disabled = remGold < UNIT_STATS[type].goldCost;
@@ -1121,7 +1162,7 @@ class WarTableApp {
 
     const starving = this._getRemainingProvisions() < 0;
 
-    this.engine = new BattleEngine({
+    this.engine = createEngine({
       stage: this.stage,
       hanDeployments: this.hanDeployments,
       chuDeployments: this.chuPlan.placements,
@@ -1159,8 +1200,13 @@ class WarTableApp {
           if (id === 'DECOY') this.fx.spawnSmoke(x, y, 14, false);
           soundEngine.playStratagem(id);
         },
+        flood: ({ tiles }) => {
+          for (const { col, row } of tiles) this.fx.spawnSmoke(col + 0.5, row + 0.5, 3, false);
+          this.fx.triggerShake(9, 0.5);
+        },
         battleEnd: (summary) => {
           this.lastResult = summary;
+          this._judgeCampaign(summary);
           this.activeStratagem = null;
           this._updateBattleUI();
           this.state = GAME_STATES.RESULT;
@@ -1182,6 +1228,19 @@ class WarTableApp {
     setTimeout(() => soundEngine.playWarDrum(1.0), 160);
     this._setState(GAME_STATES.BATTLE);
     this.boardStage.focus({ preventScroll: true });
+  }
+
+  // Seals and unlocks are decided the moment the battle ends, so leaving early keeps them.
+  _judgeCampaign(summary) {
+    this.lastSeals = null;
+    if (!this.stage.campaign) return;
+    this.lastSeals = judgeSeals(this.stage, {
+      engine: this.engine,
+      summary,
+      scouted: this.scouted,
+      provisionsLeft: this._getRemainingProvisions(),
+    });
+    if (summary.winner === FACTIONS.HAN) recordVictory(this.progress, this.stage, summary, this.lastSeals);
   }
 
   _onStratagemClick(id) {
@@ -1206,6 +1265,12 @@ class WarTableApp {
       battleSpeed: this.battleSpeed,
       activeStratagem: this.activeStratagem,
     });
+    const dam = this.engine.sluice?.mode === 'PLAYER_DAM';
+    $('btn-dam').classList.toggle('hidden', !dam);
+    if (dam) {
+      $('btn-dam').disabled = !this.engine.damReady;
+      $('btn-dam').textContent = t(this.engine.sluice.released ? 'battle.sluice_done' : 'battle.sluice_btn');
+    }
   }
 
   _computeRankKey(summary) {
@@ -1226,7 +1291,9 @@ class WarTableApp {
 
     let reasonKey = 'result.defeat_msg';
     if (isWin) reasonKey = summary.victoryReason === 'FLAG' ? 'result.victory_flag' : 'result.victory_rout';
+    if (summary.victoryReason === 'TIMEOUT') reasonKey = 'result.timeout_reason';
     $('result-reason').textContent = t(reasonKey);
+    this._renderCampaignResult(isWin);
     $('result-rank').textContent = t(this._computeRankKey(summary));
 
     const doc = DOCTRINES[summary.doctrineId] || this.doctrine;
@@ -1242,6 +1309,25 @@ class WarTableApp {
       [t('result.stat.chu_loss'), `${summary.chuDefeated} / ${summary.chuTotal}`],
     ];
     $('result-stats').innerHTML = rows.map(([k, v]) => `<div class="stat-tile"><span>${k}</span><strong>${v}</strong></div>`).join('');
+  }
+
+  _renderCampaignResult(isWin) {
+    const story = this.stage.campaign;
+    const line = $('result-line');
+    const list = $('result-seals');
+    const next = story ? CAMPAIGN_STAGES[stageIndex(this.stage.id) + 1] : null;
+    line.classList.toggle('hidden', !story);
+    list.classList.toggle('hidden', !story || !isWin);
+    $('btn-next-stage').classList.toggle('hidden', !story || !isWin || !next);
+    if (!story) return;
+    line.textContent = t(isWin ? story.winKey : story.lossKey);
+    const goals = ['seal.1.desc', 'seal.2.desc', story.seal3.descKey];
+    list.innerHTML = goals
+      .map((key, i) => {
+        const on = this.lastSeals?.[i];
+        return `<li class="${on ? 'on' : ''}"><svg class="seal-pip${on ? ' on' : ''}" viewBox="0 0 32 32" aria-hidden="true"><use href="#seal"/></svg><span>${t(key)}</span></li>`;
+      })
+      .join('');
   }
 
   // Inspector
@@ -1314,6 +1400,7 @@ class WarTableApp {
   _paintBoard(g, proj, density) {
     const fighting = this.state === GAME_STATES.BATTLE || this.state === GAME_STATES.RESULT;
     const stage = fighting && this.engine ? this.engine.stage : this.stage;
+    drawMechanics(g, stage, fighting ? this.engine : null, proj, this.time);
     drawGates(g, stage.gates, proj, density);
     drawFlag(g, stage, proj, this.time);
 
@@ -1348,6 +1435,7 @@ class WarTableApp {
       const def = this.activeStratagem ? STRATAGEMS[this.activeStratagem] : null;
       if (def?.radius && target) drawTargetArea(g, proj, target.col + 0.5, target.row + 0.5, def.radius, CHU);
       renderStratagemEffects(g, this.engine.stratagems, proj, this.time, alpha);
+      drawNight(g, stage, this.engine.units, proj);
       renderUnits(g, this.engine.units, proj, this.time, { scouted: true, alpha, density });
     } else {
       const enemies = this.chuPlan.placements.map((p, i) => ({

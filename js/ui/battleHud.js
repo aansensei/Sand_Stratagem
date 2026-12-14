@@ -84,6 +84,11 @@ export class BattleHud {
     }
   }
 
+  // Shows only the stratagems the current stage has unlocked.
+  setAllowed(ids) {
+    for (const [id, node] of this.stratagemNodes) node.button.classList?.toggle('hidden', !ids.includes(id));
+  }
+
   sync({ engine, battlePaused, battleSpeed, activeStratagem }) {
     if (!engine) return;
     const t = this.translate;

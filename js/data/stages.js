@@ -1,4 +1,4 @@
-// 3 Historical Campaign Maps (14x9 tactical grid) + 1 Seeded Procedural Skirmish Generator.
+// Campaign maps from campaign.js plus a seeded procedural skirmish generator, all on the 14x9 grid.
 // Legend for compact ASCII map strings:
 //  '.' = PLAIN
 //  '~' = RIVER
@@ -9,6 +9,7 @@
 //  'G' = GATE
 
 import { GRID_COLS, GRID_ROWS, TERRAIN, TERRAIN_CONFIG } from '../core/constants.js';
+import { CAMPAIGN_STAGES } from './campaign.js';
 
 const CHAR_TO_TERRAIN = {
   '.': TERRAIN.PLAIN,
@@ -46,72 +47,7 @@ function parseMap(rows) {
 }
 
 export const STAGES = [
-  {
-    id: 'chencang',
-    nameKey: 'stage.chencang.name',
-    subtitleKey: 'stage.chencang.subtitle',
-    briefKey: 'stage.chencang.brief',
-    playerGold: 260,
-    playerProvisions: 115,
-    enemyBudget: 255,
-    allowedDoctrines: ['IRON_WALL', 'KILL_ZONE', 'HAMMER_AND_ANVIL', 'DECEPTIVE_TRAP'],
-    flagPos: { col: 12, row: 4 },
-    mapRows: [
-      '..TT....T##...',
-      '.TT..^..T#....',
-      '~....^...#....',
-      '~........#..^.',
-      '~.....T..G....',
-      '~........#..^.',
-      '~....^...#....',
-      '.TT..^..T#....',
-      '..TT....T##...',
-    ],
-  },
-  {
-    id: 'jingxing',
-    nameKey: 'stage.jingxing.name',
-    subtitleKey: 'stage.jingxing.subtitle',
-    briefKey: 'stage.jingxing.brief',
-    playerGold: 295,
-    playerProvisions: 125,
-    enemyBudget: 295,
-    allowedDoctrines: ['HAMMER_AND_ANVIL', 'XIANG_YU_VANGUARD', 'IRON_WALL', 'KILL_ZONE'],
-    flagPos: { col: 12, row: 4 },
-    mapRows: [
-      '~...TT~..##...',
-      '~..T..~..#....',
-      '~....^=..#..^.',
-      '~.....~..#....',
-      '~..^..~..G....',
-      '~.....~..#....',
-      '~....^=..#..^.',
-      '~..T..~..#....',
-      '~...TT~..##...',
-    ],
-  },
-  {
-    id: 'gaixia',
-    nameKey: 'stage.gaixia.name',
-    subtitleKey: 'stage.gaixia.subtitle',
-    briefKey: 'stage.gaixia.brief',
-    playerGold: 355,
-    playerProvisions: 150,
-    enemyBudget: 360,
-    allowedDoctrines: ['XIANG_YU_VANGUARD', 'IRON_WALL', 'KILL_ZONE', 'HAMMER_AND_ANVIL', 'DECEPTIVE_TRAP'],
-    flagPos: { col: 12, row: 4 },
-    mapRows: [
-      '.TTT...T###...',
-      '.TT..^..#.....',
-      '.....^..G..^..',
-      '~..T....#.....',
-      '~....^..#.....',
-      '~..T....#.....',
-      '.....^..G..^..',
-      '.TT..^..#.....',
-      '.TTT...T###...',
-    ],
-  },
+  ...CAMPAIGN_STAGES,
   {
     id: 'skirmish',
     nameKey: 'stage.skirmish.name',

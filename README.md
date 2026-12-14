@@ -10,6 +10,7 @@ Written in vanilla JavaScript with **no runtime dependencies and no build step**
 
 ## Highlights
 
+- **Story campaign.** Twenty four sieges in five chapters, opened one after another, each with three seals to earn. Later battles add relief columns, fire, watchtowers, iron spikes, a dam and night mist.
 - **Deterministic simulation.** A fixed 30 Hz step and tick-logged stratagem inputs make the same setup end the same way, at any frame rate.
 - **Seeded enemy AI.** A seed such as `CHU-7492` reproduces the same doctrine, army and placement, so a scenario can be replayed.
 - **Utility-based deployment.** Every legal tile is scored, then one is sampled from the best five, so the defense stays coherent without being memorizable.
@@ -37,7 +38,7 @@ Open `http://localhost:8080`. `npx serve .` works too.
 node --test
 ```
 
-Covers determinism, combat rules, stratagems and the battle HUD. Tested with Node 24.
+Covers determinism, combat rules, stratagems, the campaign and the battle HUD. Tested with Node 24.
 
 ## Gameplay
 
@@ -47,7 +48,7 @@ Covers determinism, combat rules, stratagems and the battle HUD. Tested with Nod
 | Deployment | Where each unit starts on the western side of the table |
 | Battle | When and where to spend each stratagem, at 1× or 2× speed |
 
-You win by taking the Chu command flag or by breaking the whole garrison.
+You win by taking the Chu command flag or by breaking the whole garrison. In the campaign the fortress also wins when the clock runs out, and new units and stratagems arrive as the story goes on. Progress is stored in the browser.
 
 | Action | Touch | Mouse and keyboard |
 |---|---|---|
@@ -58,7 +59,7 @@ You win by taking the Chu command flag or by breaking the whole garrison.
 
 | Unit | Gold | Provisions | Role |
 |---|---|---|---|
-| Shield Infantry | 25 | 10 | Covers allies from arrows, braces against head-on cavalry |
+| Shield Infantry | 32 | 10 | Covers allies from arrows, braces against head-on cavalry |
 | Heavy Cavalry | 50 | 20 | Flank and rear charges shatter morale |
 | Crossbowmen | 35 | 10 | Long range, strongest on hills and walls |
 | Siege Ram | 75 | 15 | Breaks gates |
@@ -94,11 +95,11 @@ index.html
 css/style.css
 js/
   main.js        screens, state machine, input, fixed-step loop
-  core/          constants, i18n, seeded RNG
-  data/          campaign maps and skirmish generator
+  core/          constants, i18n, seeded RNG, saved progress
+  data/          campaign stages, their strings and the skirmish generator
   ai/            doctrine, composition, deployment
-  sim/           30 Hz battle engine, stratagems, scenario runner
-  ui/            battle HUD, zoomable board view
+  sim/           30 Hz battle engine, campaign rules, scenario runner
+  ui/            campaign scroll, battle HUD, zoomable board view
   render/        ink brushes, board, units, effects, menu scene, icons
   audio/         synthesized sound
 tests/           node --test suite
@@ -112,6 +113,8 @@ The simulation in `sim/` has no DOM or canvas code and reports to the rest of th
 - [x] Automated tests for the simulation
 - [x] Title screen and a living main menu
 - [x] Original art set, logo and favicons
+- [x] Twenty four battle story campaign with saved progress and seals
+- [ ] Custom battles with a map editor and share codes
 - [ ] WebGL sand table
 - [ ] Fortress reveal when a battle opens: hand-built citadels in the campaign, layouts generated from the seed in skirmish
 - [ ] Daily challenge with replays and a leaderboard on Cloudflare Workers and D1

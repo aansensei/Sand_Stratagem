@@ -538,7 +538,7 @@ export class BattleEngine {
     if (angleDiff > Math.PI) angleDiff = Math.PI * 2 - angleDiff;
     const isFlankOrRear = angleDiff < 1.95;
 
-    let dmg = stats.atk;
+    let dmg = stats.atk * this.getCoverMult(attacker, defender);
     let moraleShock = stats.moraleShock;
 
     if (attacker.deathGround) {
@@ -634,6 +634,15 @@ export class BattleEngine {
     }
   }
 
+  // Extra damage multiplier from the field between two units. Campaign walls override this.
+  getCoverMult() {
+    return 1;
+  }
+
+  getSpeedMult() {
+    return 1;
+  }
+
   _snapshotRenderState() {
     for (const u of this.units) {
       u.prevX = u.x;
@@ -679,7 +688,7 @@ export class BattleEngine {
       const terrain = this.getTerrainAt(u.x, u.y);
       const terrainSpeed = TERRAIN_CONFIG[terrain].moveSpeedMult[u.type] || 0.7;
       const ambushMult = u.ambushBuffTimer > 0 ? 1.5 : 1.0;
-      const moveSpeed = stats.speed * terrainSpeed * ambushMult;
+      const moveSpeed = stats.speed * terrainSpeed * ambushMult * this.getSpeedMult(u);
 
       // Routed behavior: flee toward home edge
       if (u.routed) {
@@ -720,7 +729,8 @@ export class BattleEngine {
         }
       }
 
-      if (target.kind !== 'FLAG' && target.dist <= effectiveRange) {
+      // FLAG and REPOSITION targets are movement orders: the unit walks until it arrives.
+      if (target.kind !== 'FLAG' && target.kind !== 'REPOSITION' && target.dist <= effectiveRange) {
         u.isMoving = false;
         u.facing = Math.atan2(target.y - u.y, target.x - u.x);
         if (u.attackTimer <= 0) {
