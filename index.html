@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#141110">
 <title>Sand Stratagem</title>
 <link rel="icon" href="assets/icons/favicon.ico" sizes="any">
@@ -90,6 +90,11 @@
           <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
           <span class="label" data-i18n="menu.guide"></span>
         </button>
+        <button class="menu-item" data-go="watch" data-desc="menu.watch_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.watch"></span>
+        </button>
         <button class="menu-item" data-go="settings" data-desc="menu.settings_desc">
           <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
           <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
@@ -144,8 +149,13 @@
     <header class="topbar">
       <button class="back-btn">← <span data-i18n="common.back"></span></button>
       <h2 class="topbar-title" data-i18n="menu.custom"></h2>
+      <button id="custom-toggle-controls" class="tool-btn" data-i18n="custom.controls"></button>
+      <button id="custom-zoom-in" class="tool-btn" data-i18n-aria="custom.zoom_in">+</button>
+      <button id="custom-zoom-out" class="tool-btn" data-i18n-aria="custom.zoom_out">−</button>
+      <button id="custom-zoom-fit" class="tool-btn" data-i18n="custom.fit"></button>
     </header>
     <div class="sheet-stage">
+      <div id="custom-board-slot"></div>
       <div class="ink-sheet custom-sheet">
         <div class="custom-top">
           <span class="section-label" data-i18n="custom.source"></span>
@@ -192,6 +202,8 @@
         </div>
 
         <div class="custom-share">
+          <div id="custom-extra-options" class="custom-params"></div>
+          <div id="watch-setup-options" class="custom-params hidden"></div>
           <span class="section-label" data-i18n="custom.share_label"></span>
           <div class="seed-row">
             <input id="custom-share-code" class="ink-input custom-code-input" type="text" autocomplete="off" spellcheck="false">
@@ -305,6 +317,16 @@
           </div>
           <p class="reason-note hidden" id="starving-warning" data-i18n="logistics.starving_warn"></p>
           <div class="ledger-scroll">
+            <fieldset class="stratagem-picker">
+              <legend id="loadout-count"></legend>
+              <div id="loadout-list" class="loadout-list"></div>
+            </fieldset>
+            <p id="weather-forecast" class="small-note"></p>
+            <div id="reserve-prep" class="hidden">
+              <p id="reserve-prep-count" class="small-note"></p>
+              <button id="reserve-buy" class="ink-btn" data-i18n="reserve.buy"></button>
+              <button id="reserve-clear" class="ink-btn" data-i18n="reserve.clear"></button>
+            </div>
             <div class="unit-list" id="recruit-list"></div>
             <div class="more-sheet">
               <div class="more-head">
@@ -352,6 +374,12 @@
           </div>
           <div class="ledger-scroll">
             <div class="reserve-list" id="reserve-tray"></div>
+            <div id="command-prep" class="command-panel"></div>
+            <details class="stratagem-picker">
+              <summary data-i18n="battle.stratagems"></summary>
+              <p id="deploy-loadout-count"></p>
+              <div id="deploy-loadout-list" class="loadout-list"></div>
+            </details>
             <p class="empty-state hidden" id="all-deployed" data-i18n="deploy.all_deployed"></p>
             <div class="pair">
               <button class="ink-btn" id="btn-auto-deploy" data-i18n="deploy.auto_deploy"></button>
@@ -385,6 +413,8 @@
         </div>
 
         <div class="panel hidden" id="panel-battle">
+          <p id="reserve-status" class="small-note"></p>
+          <div id="reserve-call-buttons" class="pair"></div>
           <div class="stat-strip">
             <div class="stat-item"><span class="stat-label" data-i18n="battle.han_forces"></span><strong class="stat-val han" id="battle-han-count"></strong></div>
             <div class="stat-item"><span class="stat-label" data-i18n="battle.gate_status"></span><strong class="stat-val" id="battle-gate-hp"></strong></div>
@@ -415,8 +445,35 @@
             </div>
           </div>
           <div class="ledger-scroll">
-            <h3 class="section-label wide-only" data-i18n="battle.stratagems"></h3>
+            <div id="watch-controls" class="hidden command-panel">
+              <h3 class="section-label" data-i18n="watch.thinking"></h3>
+              <p id="watch-han-thought" class="small-note"></p>
+              <p id="watch-chu-thought" class="small-note"></p>
+              <label><span data-i18n="watch.camera"></span>
+                <select id="watch-camera" class="custom-select">
+                  <option value="NONE" data-i18n="watch.camera.NONE"></option>
+                  <option value="HAN" data-i18n="watch.camera.HAN"></option>
+                  <option value="CHU" data-i18n="watch.camera.CHU"></option>
+                  <option value="CLASH" data-i18n="watch.camera.CLASH"></option>
+                </select>
+              </label>
+              <div class="pair">
+                <label><input type="checkbox" id="watch-vision-han" checked><span data-i18n="watch.vision.HAN"></span></label>
+                <label><input type="checkbox" id="watch-vision-chu" checked><span data-i18n="watch.vision.CHU"></span></label>
+              </div>
+              <p class="small-note" data-i18n="watch.vision_help"></p>
+              <div class="pair">
+                <button id="watch-same" class="ink-btn" data-i18n="watch.same"></button>
+                <button id="watch-new" class="ink-btn" data-i18n="watch.new"></button>
+                <button id="watch-swap" class="ink-btn" data-i18n="watch.swap"></button>
+                <button id="watch-setup" class="ink-btn" data-i18n="watch.setup"></button>
+              </div>
+              <h3 class="section-label" data-i18n="watch.stratagem_log"></h3>
+              <div id="watch-log" class="watch-log"></div>
+            </div>
+            <h3 id="battle-stratagem-title" class="section-label wide-only" data-i18n="battle.stratagems"></h3>
             <div class="strat-list" id="stratagem-list"></div>
+            <div id="command-battle" class="command-panel"></div>
           </div>
           <div class="ledger-bottom">
             <button class="ink-btn han hidden" id="btn-dam" type="button"></button>
@@ -428,11 +485,13 @@
         </div>
       </aside>
     </div>
+    <p id="control-hint" class="control-hint" aria-live="polite"></p>
   </section>
 
   <section class="screen" data-screen="result">
     <div class="sheet-stage">
       <div class="ink-sheet">
+        <div id="watch-result-summary" class="hidden"></div>
         <div class="result-head">
           <h2 class="result-banner" id="result-banner"></h2>
           <div class="result-rank" id="result-rank"></div>

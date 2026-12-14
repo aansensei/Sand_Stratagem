@@ -2,10 +2,13 @@
 
 import { GRID_COLS, GRID_ROWS, HAN_DEPLOY_MAX_COL, TERRAIN, TERRAIN_CONFIG } from '../core/constants.js';
 import { SeededRNG } from '../core/rng.js';
+import { buildWeatherForecast } from '../sim/weather.js';
+import { buildAmbushSpots, placeDefenderAmbushes } from '../sim/ambush.js';
 import { DOCTRINES, selectDoctrineForStage } from '../ai/aiDoctrine.js';
 import { composeEnemyArmy } from '../ai/aiComposer.js';
 import { deployEnemyArmy } from '../ai/aiDeployer.js';
 import { buildStageInstance } from './stages.js';
+import { normalizeCustomOptions, applyCustomMapOptions, applyCustomRules, mirrorStage } from './customOptions.js';
 
 const CODE_TERRAINS = [
   TERRAIN.PLAIN,
@@ -168,7 +171,9 @@ export function encodeCustomShareCode(cfg) {
   const fr = cfg.flagPos ? Math.max(0, Math.min(GRID_ROWS - 1, Number(cfg.flagPos.row))) : 6;
   const mapPart = source === 'EDITOR' && cfg.grid ? encodeRleGrid(cfg.grid) : '';
 
-  const payload = [source, seed, stageId, hanGold, hanProv, chuGold, diff, doc, days, fc, fr, mapPart].join('|');
+  const extras = normalizeCustomOptions(cfg);
+  if (!extras) return '';
+  const payload = [source, seed, stageId, hanGold, hanProv, chuGold, diff, doc, days, fc, fr, mapPart, JSON.stringify(extras)].join('|');
   const b64 = typeof btoa === 'function' ? btoa(payload) : Buffer.from(payload, 'utf8').toString('base64');
   return SHARE_PREFIX + b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
@@ -177,7 +182,7 @@ export function encodeCustomShareCode(cfg) {
 export function decodeCustomShareCode(code) {
   if (typeof code !== 'string') return null;
   const trimmed = code.trim();
-  if (!trimmed.startsWith(SHARE_PREFIX) || trimmed.length > 1400) return null;
+  if (!trimmed.startsWith(SHARE_PREFIX) || trimmed.length > 8192) return null;
   const body = trimmed.slice(SHARE_PREFIX.length);
   if (!/^[A-Za-z0-9_-]+$/.test(body)) return null;
 
@@ -186,7 +191,9 @@ export function decodeCustomShareCode(code) {
     const pad = std.length % 4 ? '='.repeat(4 - (std.length % 4)) : '';
     const raw = typeof atob === 'function' ? atob(std + pad) : Buffer.from(std + pad, 'base64').toString('utf8');
     const parts = raw.split('|');
-    if (parts.length !== 12) return null;
+    if (parts.length !== 12 && parts.length !== 13) return null;
+    const extras = normalizeCustomOptions(parts.length === 13 ? JSON.parse(parts[12]) : {});
+    if (!extras) return null;
 
     const [source, seed, stageId, hgStr, hpStr, cgStr, diff, doc, daysStr, fcStr, frStr, mapPart] = parts;
     if (!['SEEDED', 'CAMPAIGN', 'EDITOR'].includes(source)) return null;
@@ -210,6 +217,7 @@ export function decodeCustomShareCode(code) {
     }
 
     return {
+      ...extras,
       source,
       seed,
       stageId,
@@ -229,6 +237,8 @@ export function decodeCustomShareCode(code) {
 
 // Builds a deterministic BattleEngine-ready custom scenario.
 export function buildCustomScenario(cfg) {
+  const options = normalizeCustomOptions(cfg);
+  if (!options) throw new Error('Invalid custom battle options');
   const seed = cfg.seed || 'CHU-2026';
   const rng = new SeededRNG(seed);
   const diff = AI_DIFFICULTIES[cfg.aiDiff] || AI_DIFFICULTIES.STANDARD;
@@ -261,12 +271,24 @@ export function buildCustomScenario(cfg) {
     };
   }
 
+  applyCustomMapOptions(stage, options, cfg.source);
+  if (cfg.source === 'SEEDED' && options.preset !== 'FORTRESS') stage.gates = extractGatesFromGrid(stage.grid);
   const doctrine =
     cfg.doctrineId && cfg.doctrineId !== 'AUTO' && DOCTRINES[cfg.doctrineId]
       ? DOCTRINES[cfg.doctrineId]
       : selectDoctrineForStage(stage, rng.fork('doctrine'));
+  stage.weatherForecast = buildWeatherForecast(stage, seed);
+  stage.ambushSpots = options.ambushSpots || buildAmbushSpots(stage, seed);
+  applyCustomRules(stage, options);
   const composed = composeEnemyArmy(stage.enemyBudget, doctrine, rng.fork('composer'));
   const deployed = deployEnemyArmy(stage, composed.roster, doctrine, rng.fork('deployer'));
+  placeDefenderAmbushes(stage, deployed.placements);
+  if (options.mirror) {
+    stage = mirrorStage(stage);
+    deployed.placements = deployed.placements.map((p) => ({ ...p, row: 13 - p.row }));
+    deployed.focusFlank = deployed.focusFlank === 'north' ? 'south' : 'north';
+    deployed.scoutHintKey = deployed.focusFlank === 'north' ? doctrine.scoutNorthKey : doctrine.scoutSouthKey;
+  }
 
   return {
     stage,

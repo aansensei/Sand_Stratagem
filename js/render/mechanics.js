@@ -138,6 +138,42 @@ function drawRelief(g, proj, spawns, label) {
 
 // Draws everything that lies on the ground, beneath the units.
 export function drawMechanics(g, stage, engine, proj, time) {
+  for (const camp of engine?.reserves?.camps || []) {
+    const [x, y] = proj.center(camp.col, camp.row);
+    g.save(); g.strokeStyle = '#b83025'; g.fillStyle = camp.hp ? '#b8902f' : '#564e46';
+    g.beginPath(); g.moveTo(x, y - proj.c * .45); g.lineTo(x + proj.c * .4, y + proj.c * .3); g.lineTo(x - proj.c * .4, y + proj.c * .3); g.closePath(); g.fill(); g.stroke();
+    healthBar(g, x, y + proj.c * .45, proj.c, camp.hp / camp.maxHp); g.restore();
+  }
+  for (const group of [...(engine?.reserves?.han || []), ...(engine?.reserves?.chu || [])]) {
+    if (!group.warned || group.released || group.cancelled) continue;
+    const spot = group.spot || group.camp;
+    const [x, y] = proj.center(spot.col, spot.row);
+    g.save(); g.strokeStyle = group.camp ? '#b83025' : '#247a68'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, proj.c * (1 + .1 * Math.sin(time * 6)), 0, Math.PI * 2); g.stroke(); g.restore();
+  }
+  const forecast = engine?.weather?.events || stage.weatherForecast || [];
+  for (const event of forecast) {
+    const active = engine?.weather.active.includes(event);
+    const warning = event.warned && !event.started;
+    if (engine && !active && !warning) continue;
+    if (event.kind === 'RAIN') {
+      if (active) {
+        g.fillStyle = 'rgba(62,104,116,0.1)';
+        g.fillRect(0, 0, proj.width, proj.height);
+      }
+      continue;
+    }
+    g.save();
+    g.strokeStyle = event.kind === 'FOREST_FIRE' ? '#d66226' : event.kind === 'FLOOD' ? '#3e6874' : '#80684a';
+    g.fillStyle = event.kind === 'FOREST_FIRE' ? 'rgba(214,98,38,.2)' : 'rgba(62,104,116,.16)';
+    const [x, y] = proj.center(event.col, event.row);
+    g.lineWidth = warning ? 3 : 1.5;
+    g.setLineDash(active ? [] : [5, 4]);
+    g.beginPath();
+    g.arc(x, y, event.radius * proj.c, 0, Math.PI * 2);
+    g.fill(); g.stroke();
+    if (active && event.kind === 'FOREST_FIRE') drawFire(g, proj, event.col, event.row, time);
+    g.restore();
+  }
   const mechanics = stage.campaign?.mechanics;
   if (!mechanics?.length) return;
 
@@ -159,8 +195,7 @@ export function drawMechanics(g, stage, engine, proj, time) {
         }
       }
     } else if (m.type === 'REINFORCEMENTS') {
-      const left = engine ? engine.reliefCountdown(m) : (m.tick ?? 0) / 30;
-      if (left !== null) drawRelief(g, proj, m.spawns, m.trigger === 'GATE_BREACH' ? '' : `${Math.ceil(left)}s`);
+        continue;
     } else if (m.type === 'WATCHTOWER') {
       const towers = engine ? engine.watchtowers : m.towers.map((tw) => ({ ...tw, maxHp: tw.hp, alive: true }));
       for (const tw of towers) {

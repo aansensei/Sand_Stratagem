@@ -3,6 +3,7 @@
 import { CAMPAIGN_CHAPTERS, CAMPAIGN_STAGES } from '../data/campaign.js';
 import { earnedSeals, isUnlocked } from '../core/progress.js';
 import { t } from '../core/i18n.js';
+import { reservePolicy } from '../sim/reserves.js';
 
 const UNLOCK_NOTES = { 2: 'campaign.unlock.ram_decoy', 3: 'campaign.unlock.cav_ambush', 5: 'campaign.unlock.songs_siege' };
 
@@ -67,7 +68,7 @@ export function renderBriefing(container, stage, progress) {
         <p>${t(commanderKey.replace(/\.name$/, '.style'))}</p>
       </div>`
     : '';
-  const fields = [...new Set(mechanics.map((m) => m.type))]
+  const fields = [...new Set(mechanics.filter((m) => m.type !== 'REINFORCEMENTS').map((m) => m.type))]
     .map((type) => `<p class="small-note"><strong>${t(`mechanic.${type}.name`)}.</strong> ${t(`mechanic.${type}.desc`)}</p>`)
     .join('');
 
@@ -76,6 +77,7 @@ export function renderBriefing(container, stage, progress) {
     <h2 class="dialog-title" id="briefing-title">${t(stage.nameKey)}</h2>
     <p>${t(stage.briefKey)}</p>
     ${objectiveBox}
+    <p class="small-note">${t('reserve.brief', reservePolicy(stage))}</p>
     ${UNLOCK_NOTES[order] ? `<p class="camp-unlock">${t(UNLOCK_NOTES[order])}</p>` : ''}
     ${commander}
     ${fields}

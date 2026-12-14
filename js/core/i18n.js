@@ -3,6 +3,8 @@
 // and notifies subscribers (Canvas HUD, active modals, floating combat text) without reset.
 
 import { CAMPAIGN_STRINGS } from '../data/campaignStrings.js';
+import { BATTLE_STRINGS } from '../data/battleStrings.js';
+import { COMMAND_STRINGS } from '../data/commandStrings.js';
 
 const STORAGE_KEY = 'sand_stratagem_lang';
 
@@ -890,6 +892,9 @@ class I18nManager {
       const key = el.getAttribute('data-i18n-title');
       if (key) el.setAttribute('title', this.t(key));
     });
+    root.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', this.t(el.getAttribute('data-i18n-aria')));
+    });
     root.querySelectorAll('[data-lang-toggle]').forEach((btn) => {
       btn.setAttribute('data-active-lang', this.lang);
       const viSpan = btn.querySelector('.lang-vi');
@@ -902,7 +907,7 @@ class I18nManager {
   }
 }
 
-for (const lang of ['vi', 'en']) Object.assign(DICTIONARY[lang], CAMPAIGN_STRINGS[lang]);
+for (const lang of ['vi', 'en']) Object.assign(DICTIONARY[lang], CAMPAIGN_STRINGS[lang], BATTLE_STRINGS[lang], COMMAND_STRINGS[lang]);
 
 export const i18n = new I18nManager();
 export const t = (key, params) => i18n.t(key, params);

@@ -68,7 +68,7 @@ test('Phase 5 squad orders: HOLD, MOVE, FALL_BACK, FOCUS, ADVANCE, and artillery
   assert.equal(inf.playerOrder, null);
 });
 
-test('Phase 5 Command Momentum unlocks 4 new stratagems and enables cooldown reuse', () => {
+test('Five selected stratagems remain single use even after time and momentum recover', () => {
   const stage = makeP5Stage();
   const engine = new BattleEngine({
     stage,
@@ -82,10 +82,11 @@ test('Phase 5 Command Momentum unlocks 4 new stratagems and enables cooldown reu
     ],
     doctrine: { id: 'IRON_WALL' },
     seed: 'P5-STRAT',
+    selectedStratagems: ['CUT_WATER', 'FIRE_ATTACK', 'NIGHT_RAID', 'FEIGNED_RETREAT', 'DECOY'],
   });
 
-  // Cannot use momentum-gated stratagem before earning momentum
-  assert.equal(engine.activateStratagem('FIRE_ATTACK', { x: 13.5, y: 6.5 }), false);
+  // This selection spends its five slots on the four field tricks and decoy.
+  assert.equal(engine.activateStratagem('AMBUSH', null), false);
 
   engine.addMomentum(100);
   assert.equal(engine.momentum, 100);
@@ -107,12 +108,12 @@ test('Phase 5 Command Momentum unlocks 4 new stratagems and enables cooldown reu
   assert.equal(engine.activateStratagem('FEIGNED_RETREAT', null), true);
   assert.equal(engine.stratagems.feignedRetreat.phase, 'RETREAT');
 
-  // Cooldown reuse check for DECOY: first cast at 0 momentum, second only after cooldown + momentum
+  // Momentum and elapsed time never restore a spent stratagem.
   assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), true);
   assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), false);
   for (let i = 0; i < 600; i++) engine.stepTick();
   engine.addMomentum(60);
-  assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), true);
+  assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), false);
 });
 
 test('Phase 5 mixed battle with player orders, artillery aim, and momentum stratagems replays bit-exact', () => {

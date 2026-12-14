@@ -193,11 +193,12 @@ export class BattleHud {
       const cd = Math.ceil(engine.stratagems.cooldowns?.[def.id] || 0);
       const cost = engine.stratagems.getMomentumCost ? engine.stratagems.getMomentumCost(def.id) : 0;
       const canUse = engine.stratagems.canUse(def.id, engine);
-      const disabled = !canUse || engine.finished;
+      const disabled = !canUse || engine.finished || Boolean(engine.watchMode);
       const isTargeting = activeStratagem === def.id;
       const titleText = t(def.nameKey);
       let statusText = t('battle.stratagem_ready');
-      if (cd > 0) statusText = `${t('battle.stratagem_used')} ${cd}s`;
+      if (engine.stratagems.used?.[def.id]) statusText = t('battle.stratagem_used');
+      else if (cd > 0) statusText = `${t('battle.stratagem_used')} ${cd}s`;
       else if (cost > 0 && (engine.momentum || 0) < cost) statusText = t('battle.stratagem_need_mom', { cost });
       else if (cost > 0) statusText = `${t('battle.stratagem_ready')} (${cost})`;
       const descText = t(def.descKey);

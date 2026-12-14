@@ -9,18 +9,31 @@ import { composeEnemyArmy } from '../ai/aiComposer.js';
 import { deployEnemyArmy } from '../ai/aiDeployer.js';
 import { BattleEngine } from './battleEngine.js';
 import { CampaignEngine } from './campaignEngine.js';
+import { buildWeatherForecast } from './weather.js';
+import { buildAmbushSpots, placeDefenderAmbushes } from './ambush.js';
+import { CommanderDuel } from '../ai/battleCommander.js';
 
 // Campaign stages fight under the defender AI and field mechanics, other stages under the base rules.
 export function createEngine(options) {
-  return options.stage.campaign ? new CampaignEngine(options) : new BattleEngine(options);
+  if (!options.stage.weatherForecast) options.stage.weatherForecast = buildWeatherForecast(options.stage, options.seed);
+  const engine = options.stage.campaign ? new CampaignEngine(options) : new BattleEngine(options);
+  if (options.watchCommanders) {
+    engine.ambushSystem.assignFaction('HAN', options.hanDeployments);
+    for (const unit of engine.units) if (unit.ambushWaiting) unit.manualOverride = true;
+    engine.commanders = new CommanderDuel(engine, options.watchCommanders);
+  }
+  return engine;
 }
 
 export function buildScenario(stageId, seed) {
   const rng = new SeededRNG(seed);
   const stage = buildStageInstance(stageId, rng);
+  stage.weatherForecast = buildWeatherForecast(stage, seed);
+  stage.ambushSpots = buildAmbushSpots(stage, seed);
   const doctrine = selectDoctrineForStage(stage, rng.fork('doctrine'));
   const composed = composeEnemyArmy(stage.enemyBudget, doctrine, rng.fork('composer'));
   const deployed = deployEnemyArmy(stage, composed.roster, doctrine, rng.fork('deployer'));
+  placeDefenderAmbushes(stage, deployed.placements);
 
   return {
     stage,
@@ -40,6 +53,9 @@ export function runBattleScenario({
   besiegeDays = 0,
   starving = false,
   stratagemInputs = null,
+  selectedStratagems = undefined,
+  hanReserveGroups = undefined,
+  warPlans = [],
   listeners = {},
 }) {
   const { stage, doctrine, chuPlan } = buildScenario(stageId, seed);
@@ -52,6 +68,9 @@ export function runBattleScenario({
     starving,
     seed,
     scheduledInputs: stratagemInputs,
+    selectedStratagems,
+    hanReserveGroups,
+    warPlans,
     listeners,
   });
   const summary = engine.runToCompletion();

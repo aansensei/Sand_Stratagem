@@ -26,6 +26,10 @@ import {
 } from '../core/constants.js';
 import { SeededRNG } from '../core/rng.js';
 import { StratagemManager } from './stratagems.js';
+import { BattlefieldWeather } from './weather.js';
+import { CommandSystem, ORDER_KINDS } from './commands.js';
+import { AmbushSystem } from './ambush.js';
+import { targetUtility } from '../ai/commandUtility.js';
 
 const SALLY_OPEN_SEC = 3.2;
 const SALLY_COOLDOWN_SEC = 5.5;
@@ -94,6 +98,10 @@ export class BattleEngine {
     seed = 'BATTLE-DEFAULT',
     rng = null,
     scheduledInputs = null,
+    selectedStratagems = undefined,
+    warPlans = [],
+    watchMode = false,
+    enemySelectedStratagems = undefined,
     listeners = {},
   }) {
     this.stage = {
@@ -105,9 +113,12 @@ export class BattleEngine {
     this.doctrine = doctrine;
     this.besiegeDays = besiegeDays;
     this.starving = starving;
-    this.listeners = listeners;
+    this.listeners = { ...listeners };
+    this.watchMode = watchMode;
     this.rng = rng ? rng.fork('battle') : new SeededRNG(seed).fork('battle');
-    this.stratagems = new StratagemManager();
+    this.stratagems = new StratagemManager(selectedStratagems);
+    this.enemyStratagems = watchMode ? new StratagemManager(enemySelectedStratagems, FACTIONS.CHU) : null;
+    this.weather = new BattlefieldWeather(stage.weatherForecast);
 
     this.tickRate = SIM_TICK_RATE;
     this.fixedDt = SIM_FIXED_DT;
@@ -241,6 +252,9 @@ export class BattleEngine {
     this._hasDynamicClimbers = false;
     this._sepOut = { vx: 0, vy: 0 };
     this._wpOut = { x: 0, y: 0, gatesOnPath: [] };
+    this.commandSystem = new CommandSystem(this, warPlans);
+    this.ambushSystem = new AmbushSystem(this);
+    this.watchMode = watchMode;
   }
 
   _initObjective(stage) {
@@ -516,10 +530,12 @@ export class BattleEngine {
           })[0];
       if (cmdr) {
         cmdr.isCommander = true;
-        cmdr.maxHp = Math.round(cmdr.maxHp * 5.2);
-        cmdr.hp = cmdr.maxHp;
-        cmdr.maxMorale = Math.max(cmdr.maxMorale, 300);
-        cmdr.morale = cmdr.maxMorale;
+        if (!this.watchMode) {
+          cmdr.maxHp = Math.round(cmdr.maxHp * 5.2);
+          cmdr.hp = cmdr.maxHp;
+          cmdr.maxMorale = Math.max(cmdr.maxMorale, 300);
+          cmdr.morale = cmdr.maxMorale;
+        }
         if (this.stage.campaign) {
           const keepCol = Math.min(GRID_COLS - 2, Math.max(this.walls.size > 0 ? this.wallCol + 5 : 19, this.stage.flagPos.col));
           const keepRow = this.stage.flagPos.row;
@@ -629,7 +645,7 @@ export class BattleEngine {
     this.momentum = Math.max(0, Math.min(this.maxMomentum || 100, (this.momentum || 0) + amount));
   }
 
-  // Issues a tactical command to one or more living Han units and records it in inputLog.
+  // Issues a tactical command to living squads of the chosen faction and records it in inputLog.
   issueOrder(unitIds, order) {
     if (this.finished || !Array.isArray(unitIds) || unitIds.length === 0 || !order) return false;
     const appliedIds = this._applyOrderInternal(unitIds, order);
@@ -644,11 +660,30 @@ export class BattleEngine {
     return true;
   }
 
+  signalColumn(id, faction = FACTIONS.HAN) {
+    if (this.finished || !this.commandSystem.signal(id, faction)) return false;
+    this.ambushSystem.signal(this.commandSystem.column(id, faction));
+    this.inputLog.push({ tick: this.tick, id: 'SIGNAL', target: { x: id, y: faction === FACTIONS.HAN ? 0 : 1 } });
+    return true;
+  }
+
   _applyOrderInternal(unitIds, order) {
+    if (order.kind === 'MOVE' && (!Number.isFinite(order.x) || !Number.isFinite(order.y) || order.x < 0 || order.x >= GRID_COLS || order.y < 0 || order.y >= GRID_ROWS)) return [];
     const idSet = new Set(unitIds);
     const appliedIds = [];
     for (const u of this.units) {
-      if (!u.alive || u.routed || u.faction !== FACTIONS.HAN || !idSet.has(u.id)) continue;
+      if (!u.alive || u.fled || (u.routed && order.kind !== 'RALLY') || u.faction !== (order.faction || FACTIONS.HAN) || !idSet.has(u.id)) continue;
+      if (ORDER_KINDS.includes(order.kind) && !['MOVE', 'FOCUS', 'HOLD', 'FALL_BACK'].includes(order.kind)) {
+        if (this.commandSystem.apply(u, order)) appliedIds.push(u.id);
+        continue;
+      }
+      u.manualOverride = order.source !== 'PLAN';
+      u.tacticalOrder = null;
+      u.orderLabel = order.kind;
+      u.orderReason = null;
+      u.holdFire = false;
+      if (u.ambushWaiting && ['FOCUS', 'ADVANCE'].includes(order.kind)) this.ambushSystem.releaseUnits([u]);
+      u.ambushWaiting = false;
       if (order.kind === 'ADVANCE') {
         u.playerOrder = null;
         u.withdrawal = null;
@@ -656,7 +691,7 @@ export class BattleEngine {
         u.playerOrder = { kind: 'HOLD' };
         u.withdrawal = null;
       } else if (order.kind === 'FALL_BACK') {
-        const destX = Math.max(1.2, u.x - 4.5);
+        const destX = u.faction === FACTIONS.HAN ? Math.max(1.2, u.x - 4.5) : Math.min(GRID_COLS - 1.2, u.x + 4.5);
         u.playerOrder = { kind: 'FALL_BACK', x: destX, y: u.y };
         u.withdrawal = { kind: 'FALL_BACK', x: destX, y: u.y };
       } else if (order.kind === 'MOVE') {
@@ -676,7 +711,7 @@ export class BattleEngine {
       appliedIds.push(u.id);
     }
     if (order.kind === 'FALL_BACK' && appliedIds.length > 0) {
-      this.emitEvent('banner', { key: 'banner.withdraw_order', faction: FACTIONS.HAN, kind: 'FALL_BACK' });
+      this.emitEvent('banner', { key: 'banner.withdraw_order', faction: order.faction || FACTIONS.HAN, kind: 'FALL_BACK' });
     }
     return appliedIds;
   }
@@ -740,11 +775,22 @@ export class BattleEngine {
 
   // Activates a stratagem at the current simulation tick and records it in the input log.
   // @returns {boolean} true if activated.
+  getFactionStratagems(faction) { return faction === FACTIONS.HAN ? this.stratagems : this.enemyStratagems; }
+
+  activateFactionStratagem(faction, id, targetPos = null) {
+    if (faction === FACTIONS.HAN) return this.activateStratagem(id, targetPos);
+    if (this.finished || !this.enemyStratagems?.activate(id, targetPos, this)) return false;
+    this.inputLog.push({ tick: this.tick, id: 'FACTION_STRATAGEM', target: normalizeTarget(targetPos), order: { faction, stratagem: id } });
+    if (id === 'REVEAL' && targetPos) this.ambushSystem.flare(faction, targetPos, 5);
+    return true;
+  }
+
   activateStratagem(id, targetPos = null) {
     if (this.finished) return false;
     const normalizedTarget = normalizeTarget(targetPos);
     const ok = this.stratagems.activate(id, normalizedTarget, this);
     if (ok) {
+      if (id === 'REVEAL' && normalizedTarget) this.ambushSystem.flare(FACTIONS.HAN, normalizedTarget, 5);
       this.inputLog.push({
         tick: this.tick,
         id,
@@ -1242,7 +1288,8 @@ export class BattleEngine {
         u.concealed = false;
         continue;
       }
-      if (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) {
+      if (u.revealedUntil > this.tick) { u.concealed = false; continue; }
+      if ((this.getFactionStratagems(u.faction)?.nightRaidTimer > 0 || u.smokeUntil > this.tick)) {
         u.concealed = true;
         continue;
       }
@@ -1264,22 +1311,24 @@ export class BattleEngine {
 
   selectTarget(u) {
     this._ensureBuckets();
-    const decoy = this.stratagems.activeDecoy;
+    const decoy = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN)?.activeDecoy;
     // Chu units near Decoy Banner are taunted toward the decoy
-    if (u.faction === FACTIONS.CHU && decoy) {
+    if (decoy) {
       const distDecoy = Math.hypot(decoy.x - u.x, decoy.y - u.y);
       if (distDecoy <= decoy.radius) {
         return { kind: 'DECOY', x: decoy.x, y: decoy.y, dist: distDecoy };
       }
     }
 
+    const commandTarget = this.commandSystem.target(u);
+    if (commandTarget) return commandTarget;
     const stats = UNIT_STATS[u.type];
     const allowIntactGates = u.faction === FACTIONS.CHU;
     const intactGates = this.getActiveGates();
     const effectiveRange = this.getUnitEffectiveRange(u);
 
     // Player tactical orders override default targeting until resolved
-    if (u.faction === FACTIONS.HAN && u.playerOrder) {
+    if (u.playerOrder) {
       const po = u.playerOrder;
       if (po.kind === 'MOVE' || po.kind === 'FALL_BACK') {
         const d = Math.hypot(po.x - u.x, po.y - u.y);
@@ -1290,7 +1339,7 @@ export class BattleEngine {
           return { kind: 'REPOSITION', x: po.x, y: po.y, dist: d };
         }
       } else if (po.kind === 'FOCUS' && po.targetId) {
-        const tgt = this.units.find((e) => e.id === po.targetId && e.alive && !e.routed && !e.concealed);
+          const tgt = this.units.find((e) => e.id === po.targetId && e.faction !== u.faction && e.alive && !e.routed && !e.concealed && (!this.watchMode || this.ambushSystem.canSee(u.faction, e)));
         if (!tgt) {
           u.playerOrder = null;
         } else {
@@ -1406,6 +1455,7 @@ export class BattleEngine {
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
         if (!e.alive || e.routed || e.concealed) continue;
+      if (this.watchMode && !this.ambushSystem.canSee(u.faction, e)) continue;
         const d = Math.hypot(e.x - u.x, e.y - u.y);
         if (d < minR) continue;
         let cluster = 0;
@@ -1477,6 +1527,7 @@ export class BattleEngine {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (!e.alive || e.routed || e.concealed) continue;
+      if (this.watchMode && !this.ambushSystem.canSee(u.faction, e)) continue;
 
       if (!stats.isRanged) {
         if (uComp === -1 || comp[e._cellIdx] !== uComp) continue;
@@ -1486,11 +1537,12 @@ export class BattleEngine {
       const dy = e.y - u.y;
       const distSq = dx * dx + dy * dy;
       if (bestScore > -Infinity) {
-        const threshold = (5.0 - bestScore) / 2.2;
+        const threshold = (14.0 - bestScore) / 2.2;
         if (threshold > 0 && distSq >= threshold * threshold) continue;
       }
       const dist = Math.sqrt(distSq);
       let score = -dist * 2.2;
+      score += targetUtility(u, e, dist);
 
       if (stats.isMounted && !stats.isRanged && (e.type === UNIT_TYPES.ARCHER || UNIT_STATS[e.type]?.isArtillery || e.type === UNIT_TYPES.SIEGE_RAM)) {
         score += 3.2;
@@ -1756,6 +1808,12 @@ export class BattleEngine {
   }
 
   resolveAttack(attacker, target) {
+    attacker.lastStrikeTick = this.tick;
+    if (attacker.ambushHidden) this.ambushSystem.exposed(attacker, 'ATTACK');
+    if (attacker.ambushStrikeReady && target.kind === 'UNIT') {
+      target.unit.stunnedUntil = this.tick + 30; attacker.ambushStrikeReady = false;
+      this.emitCallout('ambush.stagger', target.unit.x, target.unit.y - .4, '#b8902f');
+    }
     const stats = UNIT_STATS[attacker.type];
     const terrainA = this.getTerrainAt(attacker.x, attacker.y);
     attacker.concealed = false;
@@ -1948,7 +2006,7 @@ export class BattleEngine {
     if (stats.isRanged) {
       dmg *= TERRAIN_CONFIG[terrainA].archerDmgMult || 1.0;
       dmg *= TERRAIN_CONFIG[terrainD].arrowDmgMult || 1.0;
-      if (this.stratagems.nightRaidTimer > 0 && defender.faction === FACTIONS.HAN) {
+      if (this.getFactionStratagems(defender.faction)?.nightRaidTimer > 0) {
         dmg *= 0.5;
       }
 
@@ -2031,14 +2089,15 @@ export class BattleEngine {
       dmg *= 1.25;
       attacker.ambushShockReady = false;
     }
-    if (this.stratagems.feignedRetreat?.phase === 'RETREAT' && defender.faction === FACTIONS.HAN) {
+    if (this.getFactionStratagems(defender.faction)?.feignedRetreat?.phase === 'RETREAT') {
       dmg *= 0.65;
     }
 
     const atkStam = this.getStaminaEffects(attacker);
     const dmgScale = stats.isRanged ? (this._pacing.RANGED_DMG_MULT ?? this._pacing.DMG_MULT) : this._pacing.DMG_MULT;
     dmg *= dmgScale * atkStam.dmgMult;
-    if (defender.isCommander && this.stage.campaign && this.phase !== BATTLE_PHASES.KEEP_STORM) {
+    if (defender.fortifyUntil > this.tick) dmg *= 0.65;
+    if (!this.watchMode && defender.isCommander && this.stage.campaign && this.phase !== BATTLE_PHASES.KEEP_STORM) {
       dmg *= 0.35;
     }
     moraleShock *= this._pacing.MORALE_SHOCK_MULT;
@@ -2086,12 +2145,13 @@ export class BattleEngine {
   }
 
   getSpeedMult(u) {
-    let mult = this.getStaminaEffects(u).speedMult;
-    if (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) {
+    let mult = this.getStaminaEffects(u).speedMult * this.weather.speedMult(u) * this.commandSystem.speedMult(u);
+    if (this.getFactionStratagems(u.faction)?.nightRaidTimer > 0) {
       mult *= 1.35;
     }
-    if (u.faction === FACTIONS.CHU && this.stratagems.mudZones?.length > 0) {
-      for (const mz of this.stratagems.mudZones) {
+    const opposing = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN);
+    if (opposing?.mudZones?.length > 0) {
+      for (const mz of opposing.mudZones) {
         if (Math.hypot(u.x - mz.x, u.y - mz.y) <= mz.radius) {
           mult *= 0.58;
           break;
@@ -2374,6 +2434,7 @@ export class BattleEngine {
       u.prevAnimPhase = u.animPhase;
     }
     this.stratagems.snapshotForRender();
+    this.enemyStratagems?.snapshotForRender();
   }
 
   _applyScheduledInputsForCurrentTick() {
@@ -2387,7 +2448,10 @@ export class BattleEngine {
       } else if (entry.id === 'AIM' && entry.unitId) {
         this.issueArtilleryAim(entry.unitId, entry.target?.x ?? null, entry.target?.y ?? null);
       } else {
-        this.activateStratagem(entry.id, entry.target);
+        if (entry.id === 'FACTION_STRATAGEM') this.activateFactionStratagem(entry.unitOrder.faction, entry.unitOrder.stratagem, entry.target);
+        else if (entry.id === 'SIGNAL') this.signalColumn(entry.target.x, entry.target.y ? FACTIONS.CHU : FACTIONS.HAN);
+        else if (entry.id === 'RESERVE') this.callFactionReserve?.(entry.unitOrder?.faction || FACTIONS.HAN, entry.target.x, entry.target.y);
+        else this.activateStratagem(entry.id, entry.target);
       }
     }
   }
@@ -2486,6 +2550,7 @@ export class BattleEngine {
       const friendMult = isFriendly ? 0.55 : 1.0;
       const counterMult = !isFriendly && p.attackerType ? getCounterMultiplier(p.attackerType, target.type) : 1.0;
       let dmg = Math.max(6, (p.atk - defStats.armor * 0.3) * falloff * friendMult * counterMult) * this._pacing.DMG_MULT;
+      if (target.fortifyUntil > this.tick) dmg *= 0.65;
       if (target.deathGround) dmg *= DEATH_GROUND_BUFF.dmgTakenMult;
       target.hp = Math.max(0, target.hp - dmg);
       target.hitFlash = 0.22;
@@ -2716,6 +2781,7 @@ export class BattleEngine {
       let bestScore = -Infinity;
       for (const h of this._activeHan) {
         if (!h.alive || h.routed || h.concealed) continue;
+        if (this.watchMode && !this.ambushSystem.canSee(FACTIONS.CHU, h)) continue;
         const d = Math.hypot(h.x - ex, h.y - ey);
         if (d < eng.minRange || d > eng.range) continue;
         const st = UNIT_STATS[h.type];
@@ -2783,6 +2849,7 @@ export class BattleEngine {
   stepTick() {
     if (this.finished) return;
 
+    this.commanders?.step();
     this._snapshotRenderState();
     this._applyScheduledInputsForCurrentTick();
 
@@ -2790,13 +2857,18 @@ export class BattleEngine {
     this.tick += 1;
     this.elapsed = this.tick / this.tickRate;
 
+    this.weather.step(this);
+    this.commandSystem.step();
+
     this.stratagems.update(dt, this);
+    this.enemyStratagems?.update(dt, this);
     this._rebuildSpatialBuckets();
     if (this._activeHan.some((u) => u.hitFlash > 0) || this._activeChu.some((u) => u.hitFlash > 0)) {
       this.addMomentum(1.4 * dt);
     }
     this._ensureConnectivity();
     this.updateConcealment();
+    this.ambushSystem.update();
     this._updateGeneralAuras();
     this._stepGates();
     this._stepLadders(dt);
@@ -2806,6 +2878,7 @@ export class BattleEngine {
 
     for (const u of this.units) {
       if (!u.alive || u.fled) continue;
+      if (u.stunnedUntil > this.tick) { u.isMoving = false; continue; }
       u._wantsGateKey = null;
       u._lastBfs = null;
       u.animPhase += dt * 5.2;
@@ -2846,6 +2919,12 @@ export class BattleEngine {
       }
 
       const target = this.selectTarget(u);
+      if (!u.playerOrder && !u.tacticalOrder && !u.ambushWaiting) u.orderLabel = target?.kind === 'UNIT' ? 'FOCUS' : target ? 'ADVANCE' : 'HOLD';
+      if (target?.kind === 'WAIT' || (u.holdFire && target?.kind !== 'REPOSITION')) {
+        u.isMoving = false;
+        this._stepStamina(u, stats, dt, false, false, terrain);
+        continue;
+      }
       if (!target) {
         u.isMoving = false;
         this._stepStamina(u, stats, dt, false, false, terrain);
@@ -2898,6 +2977,7 @@ export class BattleEngine {
         const wp = this.findNextWaypoint(u.x, u.y, target.x, target.y, u.type, allowGateGoal, allowIntactGates, stopInRange);
 
         if (!wp) {
+          u.orderReason = 'order.reason.path';
           u.isMoving = false;
           this._stepStamina(u, stats, dt, false, false, terrain);
           continue;
@@ -3314,6 +3394,7 @@ export class BattleEngine {
       chuDefeated: counts.chuTotal - counts.chuActive,
       doctrineId: this.doctrine.id,
       stratagemInputs: this.getInputLog(),
+      selectedStratagems: [...this.stratagems.selected],
     };
   }
 }

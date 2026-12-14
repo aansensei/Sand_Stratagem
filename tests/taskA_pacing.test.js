@@ -137,7 +137,7 @@ test('Task A: 20-second anti-dead-stretch breaks stalemates without manual playe
 });
 
 test('Task A: campaign stages hold layered Chu reserve waves that enter during battle', () => {
-  const { stage, doctrine, chuPlan } = buildScenario('chencang', 'TA-WAVE');
+  const { stage, doctrine, chuPlan } = buildScenario('gaixia', 'TA-WAVE');
   const han = [
     { id: 'h1', faction: FACTIONS.HAN, type: UNIT_TYPES.INFANTRY, col: 6, row: 7 },
     { id: 'h2', faction: FACTIONS.HAN, type: UNIT_TYPES.INFANTRY, col: 6, row: 6 },
@@ -147,9 +147,11 @@ test('Task A: campaign stages hold layered Chu reserve waves that enter during b
   const initialWaves = engine._reserveWaves.length;
   assert.equal(initialWaves, 2, 'Campaign siege should hold Wave 2 and Wave 3 reserves');
 
-  const triggered = engine._triggerNextReserveWave('TEST');
+  assert.equal(engine._triggerNextReserveWave('WIPED'), false, 'Clearing the front never brings a wave early');
+  engine.tick = engine._reserveWaves[0].tick;
+  const triggered = engine._triggerNextReserveWave('TIME');
   assert.equal(triggered, true);
-  assert.equal(engine._reserveWaves.length, 1);
+  assert.equal(engine._reserveWaves.filter((g) => !g.released).length, 1);
   assert.ok(engine.units.some((u) => u.faction === FACTIONS.CHU && u.aiRole === 'RESERVE' && u.stamina === STAMINA.MAX));
 });
 

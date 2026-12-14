@@ -1,7 +1,7 @@
 // Unit and stratagem drawing. Squads are pre-painted sprites placed with render interpolation
 // (alpha in [0, 1]); simulation state is read and never mutated.
 
-import { FACTIONS, UNIT_TYPES } from '../core/constants.js';
+import { FACTIONS, UNIT_TYPES, UNIT_STATS } from '../core/constants.js';
 import { t } from '../core/i18n.js';
 import { CHU, GOLD, HAN, INK, OCHRE, PAPER } from './ink.js';
 import { hiddenBlot, makeSprite, pennant, squad } from './figures.js';
@@ -46,13 +46,36 @@ function bar(g, x, y, width, ratio, color, thickness) {
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
+// Close view strokes animate feet, braced weapons, bow releases and victory salutes over cached art.
+function drawSquadMotion(g, unit, c, time, tick, winner) {
+  const stats = UNIT_STATS[unit.type]; if (stats.isEngine || unit.routed) return;
+  const cheering = unit.faction === winner; const phase = time * 9 + unit.animPhase;
+  const firing = stats.isRanged && tick - unit.lastStrikeTick < 12;
+  const bracing = !unit.isMoving && ['HOLD', 'GUARD', 'AMBUSH', 'HOLD_FIRE'].includes(unit.orderLabel);
+  g.strokeStyle = `rgb(${INK})`; g.lineWidth = Math.max(1, c * .025); g.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const x = (i * .2 - .16) * c; const y = (i === 1 ? .03 : .25) * c;
+    if (unit.isMoving) {
+      const stride = Math.sin(phase + i) * c * (stats.isMounted ? .06 : .04);
+      g.beginPath(); g.moveTo(x - c * .035, y - c * .03); g.lineTo(x - c * .06 + stride, y + c * .04); g.moveTo(x + c * .035, y - c * .03); g.lineTo(x + c * .06 - stride, y + c * .04); g.stroke();
+    }
+    if (cheering || bracing || firing) {
+      const lift = cheering ? -.35 - Math.abs(Math.sin(phase * .6 + i)) * .12 : firing ? -.2 : -.08;
+      g.beginPath(); g.moveTo(x, y - c * .16); g.lineTo(x + c * .14, y + c * lift); g.stroke();
+      if (firing) { g.beginPath(); g.moveTo(x + c * .14, y - c * .3); g.quadraticCurveTo(x + c * .24, y - c * .18, x + c * .14, y - c * .07); g.moveTo(x + c * .14, y - c * .3); g.lineTo(x + c * (.12 - Math.sin(phase) * .025), y - c * .18); g.lineTo(x + c * .14, y - c * .07); g.stroke(); }
+      else { g.beginPath(); g.moveTo(x + c * .1, y + c * lift + c * .1); g.lineTo(x + c * .25, y + c * lift - c * .14); g.stroke(); }
+    }
+  }
+}
+
 export function renderUnits(g, units, proj, time, options = {}) {
-  const { scouted = false, isPrepPhase = false, alpha = 1, density = 2, draggingUnitId = null, selectedIds = null } = options;
+  const { scouted = false, isPrepPhase = false, alpha = 1, density = 2, draggingUnitId = null, selectedIds = null, viewerFaction = FACTIONS.HAN, revealConcealed = false, motion = true, zoom = 1, tick = 0, winner = null } = options;
   const { c } = proj;
 
   const items = [];
   for (const u of units) {
     if (u.alive === false || u.fled) continue;
+    if (!isPrepPhase && u.concealed && u.faction !== viewerFaction && !revealConcealed) continue;
     const interpolate = !isPrepPhase && u.prevX !== undefined;
     const x = interpolate ? u.prevX + (u.x - u.prevX) * alpha : u.x;
     const y = interpolate ? u.prevY + (u.y - u.prevY) * alpha : u.y;
@@ -184,6 +207,7 @@ export function renderUnits(g, units, proj, time, options = {}) {
     const hit = u.hitFlash > 0 ? 1.1 : 1;
     g.scale(hit, hit);
     g.drawImage(squadSprite(u, variantOf(u.id), c, density), -c, -c * 1.15, c * 2, c * 2);
+    if (!isPrepPhase && motion && zoom >= 1.8) drawSquadMotion(g, u, c, time, tick, winner);
     if (!isPrepPhase && u.hasLadder && !u.routed) {
       g.strokeStyle = '#6a4626';
       g.lineWidth = Math.max(1.8, c * 0.05);

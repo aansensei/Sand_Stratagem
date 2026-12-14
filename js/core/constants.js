@@ -733,6 +733,10 @@ export const STRATAGEMS = Object.freeze({
     cooldown: 24,
     color: '#3c626d',
   },
+  ...Object.fromEntries(['RALLY', 'REST', 'RESUPPLY', 'TRIAGE', 'SMOKE', 'VOLLEY', 'SABOTAGE', 'REVEAL', 'FORTIFY'].map((id) => [id, {
+    id, nameKey: `stratagem.${id.toLowerCase()}.name`, shortKey: `stratagem.${id.toLowerCase()}.name`, descKey: `stratagem.${id.toLowerCase()}.desc`,
+    duration: 8, radius: id === 'REVEAL' ? 5 : 2.8, requiresTarget: true, color: '#247a68',
+  }])),
 });
 
 export const SIEGE_CONSTANTS = Object.freeze({

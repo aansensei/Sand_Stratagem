@@ -1,6 +1,15 @@
 // Line icons on a 24x24 grid, shared by canvas drawing (Path2D) and DOM markup (inline SVG).
 
 export const ICON_PATHS = Object.freeze({
+  RALLY: 'M5 22 V3 L19 5 L16 9 L19 13 H5 M8 18 H19',
+  REST: 'M4 15 H20 M6 15 V20 M18 15 V20 M9 11 V6 M15 11 V3',
+  RESUPPLY: 'M4 7 H20 V20 H4 Z M8 7 V3 H16 V7 M8 12 H16 M12 10 V17',
+  TRIAGE: 'M9 3 H15 V9 H21 V15 H15 V21 H9 V15 H3 V9 H9 Z',
+  SMOKE: 'M5 18 C1 13 6 9 9 11 C8 3 18 3 18 10 C24 10 24 18 18 18 Z M8 22 H16',
+  VOLLEY: 'M4 20 L16 8 M10 8 H16 V14 M9 22 L21 10 M15 10 H21 V16 M2 13 L12 3 M6 3 H12 V9',
+  SABOTAGE: 'M3 21 V5 H14 M7 21 V11 H12 M14 21 L20 9 M17 9 L22 11 M16 18 L20 20',
+  REVEAL: 'M2 12 Q12 1 22 12 Q12 23 2 12 Z M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12',
+  FORTIFY: 'M4 4 L12 2 L20 4 V12 Q19 19 12 22 Q5 19 4 12 Z M8 12 L11 15 L17 8',
   INFANTRY: 'M12 3 L19 6 V11 C19 16 16 19.5 12 21 C8 19.5 5 16 5 11 V6 Z M12 7 V17',
   SPEARMEN: 'M12 2 V22 M9 6 L12 2 L15 6 M6 22 L10 8 M18 22 L14 8',
   HEAVY_SHIELD: 'M5 4 H19 V14 C19 18 12 21 12 21 C12 21 5 18 5 14 Z M9 9 H15 M12 7 V15',
@@ -27,7 +36,7 @@ export const ICON_PATHS = Object.freeze({
 });
 
 export function iconSvg(name, size = 20) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON_PATHS[name]}"/></svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON_PATHS[name] || ICON_PATHS.COMMANDER}"/></svg>`;
 }
 
 const pathCache = new Map();
