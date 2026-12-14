@@ -14,10 +14,7 @@ import {
 } from '../core/constants.js';
 import { BattleEngine } from './battleEngine.js';
 
-const SALLY_OPEN_SEC = 3.0;
-const SALLY_COOLDOWN_SEC = 6.0;
 const FOREST_SIGHT = 2.05;
-const WALL_COVER_MULT = 0.55;
 const SPOTTED_TICKS = 90;
 
 const living = (u) => u.alive && !u.routed;
@@ -27,13 +24,7 @@ export class CampaignEngine extends BattleEngine {
     super(opts);
     this.aiProfile = this.stage.campaign.aiProfile || {};
     this.mechanics = this.stage.campaign.mechanics || [];
-    this.wallCol = this.stage.gates.length > 0 ? Math.min(...this.stage.gates.map((g) => g.col)) : 9;
     this.garrisonCount = this.initialCounts[FACTIONS.CHU];
-
-    for (const g of this.stage.gates) {
-      g.sallyOpenTimer = 0;
-      g.sallyCooldown = 0;
-    }
 
     this.spawnedReinforcements = new Set();
     this.activeFires = [];
@@ -68,7 +59,43 @@ export class CampaignEngine extends BattleEngine {
       }
     }
 
+    for (const tw of this.watchtowers) {
+      if (this.stage.grid[tw.row]?.[tw.col] === TERRAIN.WALL && !this.wallEngines.some((e) => e.col === tw.col && e.row === tw.row)) {
+        this.wallEngines.push({
+          col: tw.col,
+          row: tw.row,
+          hp: tw.hp || 150,
+          maxHp: tw.hp || 150,
+          alive: true,
+          cooldown: 1.5,
+          range: 8.5,
+          minRange: 2.0,
+          atk: 22,
+        });
+      }
+    }
+
+    this._initCommandState();
     this._assignRoles();
+  }
+
+  _initCommandState() {
+    this._initialWallCount = this.walls.size;
+    this._outerWallCol = this.wallCol;
+    let keepCol = -1;
+    for (const w of this.walls.values()) {
+      if (w.col >= this._outerWallCol + 4) {
+        if (keepCol === -1 || w.col < keepCol) keepCol = w.col;
+      }
+    }
+    this._keepWallCol = keepCol;
+    this._keepFallbackTriggered = false;
+    this._exposedRanged = [];
+    this._parapetThreats = [];
+    this._collapsedBreaches = [];
+    this._commandEvalTick = -10;
+    this._sortieCooldownGlobalTick = 0;
+    this._counterBatteryCalloutTick = -200;
   }
 
   _assignRoles() {
@@ -83,6 +110,13 @@ export class CampaignEngine extends BattleEngine {
       u.spottedUntilTick = -1;
       u.caltropSlowTimer = 0;
       u.ambushBurstTimer = 0;
+      u._sortieState = 'IDLE';
+      u._sortieUntilTick = 0;
+      u._sortieCooldownTick = 0;
+      u._sortieTargetId = null;
+      u._sortieGate = null;
+      u._retreatTarget = null;
+      u._plugAssigned = false;
 
       const terrain = this.getTerrainAt(u.x, u.y);
       const gateDist = this.stage.gates.length
@@ -97,9 +131,9 @@ export class CampaignEngine extends BattleEngine {
         feintsLeft--;
       } else if (terrain === TERRAIN.FOREST || (this.doctrine.id === 'DECEPTIVE_TRAP' && u.x > this.wallCol)) {
         Object.assign(u, { aiRole: 'AMBUSH_RESERVE', maxChase: 4.8, ambushSprung: false });
-      } else if (this.doctrine.id === 'XIANG_YU_VANGUARD' || (u.type === UNIT_TYPES.CAVALRY && (outside || quickSally))) {
+      } else if (this.doctrine.id === 'XIANG_YU_VANGUARD' || (UNIT_STATS[u.type]?.isMounted && (outside || quickSally))) {
         Object.assign(u, { aiRole: 'SALLY_VANGUARD', maxChase: 6.5, sallyTriggered: outside || this.aiProfile.sallyDelaySec === 0 });
-      } else if (u.type === UNIT_TYPES.INFANTRY && (gateDist <= 2.8 || terrain === TERRAIN.FORD)) {
+      } else if (UNIT_STATS[u.type]?.isFoot && !UNIT_STATS[u.type]?.isRanged && (gateDist <= 2.8 || terrain === TERRAIN.FORD)) {
         Object.assign(u, { aiRole: 'GATE_GUARD', maxChase: this.aiProfile.maxChaseGateGuard || 1.8 });
       } else if (reservesLeft > 0 && u.x > this.wallCol) {
         Object.assign(u, { aiRole: 'RESERVE', maxChase: 5.0, reserveTriggered: false });
@@ -131,10 +165,9 @@ export class CampaignEngine extends BattleEngine {
     return ok;
   }
 
-  isTilePassable(col, row, unitType) {
+  isTilePassable(col, row, unitType, faction = null) {
     if (this.watchtowers?.some((tw) => tw.alive && tw.col === col && tw.row === row)) return false;
-    if (this.stage.grid[row]?.[col] === TERRAIN.GATE && this.getGateAt(col, row)?.sallyOpenTimer > 0) return true;
-    return super.isTilePassable(col, row, unitType);
+    return super.isTilePassable(col, row, unitType, faction);
   }
 
   getUnitEffectiveRange(u) {
@@ -147,40 +180,51 @@ export class CampaignEngine extends BattleEngine {
     return range;
   }
 
-  // Flat shots lobbed across an intact rampart from open ground lose force.
-  getCoverMult(attacker, defender) {
-    if (!UNIT_STATS[attacker.type].isRanged || !this.stage.gates.some((g) => !g.breached)) return 1;
-    const terrain = this.getTerrainAt(attacker.x, attacker.y);
-    if (terrain === TERRAIN.WALL || terrain === TERRAIN.HILL) return 1;
-    const crosses =
-      (attacker.x < this.wallCol && defender.x > this.wallCol + 0.5) ||
-      (attacker.x > this.wallCol + 0.5 && defender.x < this.wallCol);
-    return crosses ? WALL_COVER_MULT : 1;
-  }
-
   getSpeedMult(u) {
-    let mult = 1;
+    let mult = super.getSpeedMult(u);
     if (u.caltropSlowTimer > 0) mult *= u.caltropSlowMult;
     if (u.ambushBurstTimer > 0) mult *= 1.25;
     if (u.feintState === 'WITHDRAW') mult *= 1.05;
     return mult;
   }
 
+  getConnectivitySignature() {
+    let sig = super.getConnectivitySignature();
+    if (this.watchtowers.length > 0) {
+      sig += '|w:' + this.watchtowers.map((tw) => (tw.alive ? '1' : '0')).join('');
+    }
+    if (this.sluice) {
+      sig += '|s:' + (this.sluice.released ? '1' : '0');
+    }
+    return sig;
+  }
+
   updateConcealment() {
+    this._ensureBuckets();
     for (const u of this.units) {
       u.concealed = false;
       if (!living(u)) continue;
       const near = (x, y, radius) => Math.hypot(x - u.x, y - u.y) <= radius;
       const lit =
+        (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) ||
         this.activeFires.some((f) => near(f.col + 0.5, f.row + 0.5, f.lightRadius)) ||
         (u.faction === FACTIONS.HAN && this.watchtowers.some((tw) => tw.alive && near(tw.col + 0.5, tw.row + 0.5, tw.revealRadius || 4.0))) ||
         u.spottedUntilTick >= this.tick;
-      if (lit) continue;
+      if (lit) {
+        if (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) u.concealed = true;
+        continue;
+      }
 
       const forest = this.getTerrainAt(u.x, u.y) === TERRAIN.FOREST;
       if (!forest && !this.nightMist) continue;
       const sight = forest ? FOREST_SIGHT : this.nightMist.sightRadius || 3.5;
-      u.concealed = !this.units.some((o) => living(o) && o.faction !== u.faction && near(o.x, o.y, sight));
+      let spotted = false;
+      this._forEachNearbyUnit(u.x, u.y, sight + 0.2, (o) => {
+        if (!spotted && living(o) && o.faction !== u.faction && near(o.x, o.y, sight)) {
+          spotted = true;
+        }
+      });
+      u.concealed = !spotted;
     }
   }
 
@@ -258,7 +302,8 @@ export class CampaignEngine extends BattleEngine {
       return { kind: 'DECOY', x: decoy.x, y: decoy.y, dist: Math.hypot(decoy.x - u.x, decoy.y - u.y) };
     }
 
-    const seen = this.units.filter((e) => e.faction === FACTIONS.HAN && living(e) && !e.concealed);
+    this._ensureBuckets();
+    const seen = this._seenHan || this._activeHan.filter((e) => !e.concealed);
     const nearUnit = (e, radius) => Math.hypot(e.x - u.x, e.y - u.y) <= radius;
 
     // Long Ju marches the vanguard into the riverbed during the opening seconds.
@@ -267,10 +312,13 @@ export class CampaignEngine extends BattleEngine {
       !this.sluice?.released &&
       this.elapsed < 16 &&
       (u.aiRole === 'SALLY_VANGUARD' || u.aiRole === 'GATE_GUARD') &&
-      u.x > 7.4 &&
       !seen.some((e) => nearUnit(e, 1.8))
     ) {
-      return this._moveOrder(u, 6.5, Math.max(1.5, Math.min(6.5, u.homeY)));
+      const laneCols = this.sluice?.laneTiles?.map((lt) => lt.col) || [10, 11];
+      const targetX = (Math.min(...laneCols) + Math.max(...laneCols)) / 2 + 0.5;
+      if (u.x > targetX + 1.0) {
+        return this._moveOrder(u, targetX, Math.max(2.0, Math.min(GRID_ROWS - 3.0, u.homeY)));
+      }
     }
 
     const fx = this.stage.flagPos.col + 0.5;
@@ -334,66 +382,278 @@ export class CampaignEngine extends BattleEngine {
       }
     }
 
-    let best = null;
-    let bestScore = -Infinity;
-    const reach = super.getUnitEffectiveRange(u);
-    for (const e of seen) {
-      const d = Math.hypot(e.x - u.x, e.y - u.y);
-      if (u.aiRole === 'GARRISON_ARCHER' && d > reach + 0.5) continue;
-      if (u.aiRole === 'GATE_GUARD') {
-        const cap = breached ? Math.max(u.maxChase, 3.2) : u.maxChase;
-        if (Math.hypot(e.x - u.homeX, e.y - u.homeY) > cap + 0.6) continue;
+    if (u._sortieState === 'ATTACKING') {
+      const targetUnit = this._activeHan.find((e) => e.id === u._sortieTargetId && living(e) && !e.concealed);
+      let closeEscorts = 0;
+      for (let i = 0; i < seen.length; i++) {
+        const e = seen[i];
+        if (!UNIT_STATS[e.type]?.isRanged && Math.hypot(e.x - u.x, e.y - u.y) <= 2.6) closeEscorts++;
       }
-      let score = -d * 2.2;
-      if (u.aiRole === 'GARRISON_ARCHER') {
-        if (e.type === UNIT_TYPES.SIEGE_RAM) score += 4.0;
-        if (this.getTerrainAt(e.x, e.y) === TERRAIN.FORD) score += 2.5;
+      const timedOut = this.tick >= u._sortieUntilTick;
+      const hurtOrSwarmed = u.hp < u.maxHp * 0.65 || (closeEscorts >= 2 && this.tick >= u._sortieUntilTick - 120);
+      if (!targetUnit || timedOut || hurtOrSwarmed) {
+        const g = u._sortieGate || this.stage.gates[0];
+        if (g) {
+          u._sortieState = 'RETREATING';
+          u._retreatTarget = { x: Math.min(GRID_COLS - 2, g.col + 1.3), y: g.row + 0.5 };
+          return this._moveOrder(u, u._retreatTarget.x, u._retreatTarget.y);
+        }
+        u._sortieState = 'IDLE';
+      } else {
+        return this._unitTarget(u, targetUnit);
       }
-      if (u.aiRole === 'SALLY_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) score += 4.5;
-      if (u.type === UNIT_TYPES.CAVALRY && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM)) score += 3.2;
-      if (score > bestScore) {
-        bestScore = score;
-        best = this._unitTarget(u, e);
+    } else if (u._sortieState === 'RETREATING') {
+      const rt = u._retreatTarget || { x: u.homeX, y: u.homeY };
+      const safeCol = (u._sortieGate?.col ?? this._outerWallCol) + 0.75;
+      if (u.x >= safeCol || this.tick >= u._sortieUntilTick + 150) {
+        u._sortieState = 'IDLE';
+        u._sortieCooldownTick = this.tick + 240;
+      } else {
+        return this._moveOrder(u, rt.x, rt.y);
       }
     }
 
-    if (!best && u.aiRole !== 'GARRISON_ARCHER' && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.35) {
+    const isRanged = UNIT_STATS[u.type].isRanged;
+    const enemies = seen;
+    const comp = this._compChu;
+    const uIdx = u._cellIdx ?? (Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.y))) * GRID_COLS + Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x))));
+    const uComp = comp[uIdx];
+    const style = this.aiProfile.commanderStyle || '';
+    const counterWeight = style === 'ZANG_TU_CITADEL' ? 7.0 : 5.2;
+
+    let best = null;
+    let bestScore = -Infinity;
+    const reach = super.getUnitEffectiveRange(u);
+    const gateGuardCap = breached || gateWeak ? Math.max(u.maxChase, 4.2) : Math.max(u.maxChase, 2.8);
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!isRanged) {
+        if (uComp === -1 || comp[e._cellIdx] !== uComp) continue;
+      }
+      const dx = e.x - u.x;
+      const dy = e.y - u.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (u.aiRole === 'GARRISON_ARCHER' && d > reach + 0.5) continue;
+      if (u.aiRole === 'GATE_GUARD') {
+        const hx = e.x - u.homeX;
+        const hy = e.y - u.homeY;
+        if (hx * hx + hy * hy > (gateGuardCap + 0.6) * (gateGuardCap + 0.6)) continue;
+      }
+      let score = -d * 2.2;
+      if (u.aiRole === 'GARRISON_ARCHER') {
+        if (e.type === UNIT_TYPES.SIEGE_RAM || e.type === UNIT_TYPES.SIEGE_TOWER) score += 4.2;
+        if (e.type === UNIT_TYPES.TREBUCHET || e.type === UNIT_TYPES.GREAT_CROSSBOW) score += counterWeight;
+        if (this.stage.grid[Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(e.y)))][Math.max(0, Math.min(GRID_COLS - 1, Math.floor(e.x)))] === TERRAIN.FORD) score += 2.5;
+      }
+      if (isRanged && (e.type === UNIT_TYPES.TREBUCHET || e.type === UNIT_TYPES.GREAT_CROSSBOW)) {
+        score += counterWeight * 0.7;
+        if (this.tick - this._counterBatteryCalloutTick >= 300) {
+          this._counterBatteryCalloutTick = this.tick;
+          this.emitCallout('callout.counter_battery', u.x, u.y - 0.35, PALETTE.chuAccent);
+        }
+      }
+      if (u.aiRole === 'SALLY_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) score += 4.5;
+      if (UNIT_STATS[u.type]?.isMounted && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM || UNIT_STATS[e.type]?.isArtillery)) score += 3.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist: d };
+      }
+    }
+
+    // Shift idle or underengaged parapet archers along walls toward ladders, towers, or climbers
+    if (u.aiRole === 'GARRISON_ARCHER' && u._isOnWall && this._parapetThreats.length > 0 && (!best || best.dist > reach)) {
+      let nearestThreat = null;
+      let nearestDist = 8.0;
+      for (const th of this._parapetThreats) {
+        if (this._compWall[uIdx] !== -1 && this._compWall[th.row * GRID_COLS + th.col] !== this._compWall[uIdx]) continue;
+        const td = Math.hypot(th.x - u.x, th.y - u.y);
+        if (td > 1.2 && td < nearestDist) {
+          nearestDist = td;
+          nearestThreat = th;
+        }
+      }
+      if (nearestThreat) {
+        return this._moveOrder(u, nearestThreat.col + 0.5, nearestThreat.row + 0.5);
+      }
+    }
+
+    if (!best && (u.aiRole !== 'GARRISON_ARCHER' || this._keepFallbackTriggered) && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.35) {
       return this._moveOrder(u, u.homeX, u.homeY);
     }
     return best;
   }
 
+  _updateCommandAI() {
+    const style = this.aiProfile.commanderStyle || '';
+    const dt = this.fixedDt;
+
+    // 1. Temporary barricade erection at newly breached outer gates when clear of Han troops
+    for (const g of this.stage.gates) {
+      if (!g.breached || g._barricaded || g._barricadeAttempted) continue;
+      const tileBucket = this._bucketGrid[g.row * GRID_COLS + g.col];
+      if (tileBucket.some((u) => u.alive && !u.routed && u.faction === FACTIONS.HAN)) continue;
+      let builder = null;
+      for (const u of this._activeChu) {
+        if (u.routed || !UNIT_STATS[u.type]?.isFoot || UNIT_STATS[u.type]?.isRanged) continue;
+        if (Math.hypot(u.x - (g.col + 0.5), u.y - (g.row + 0.5)) <= 2.35 && u.x >= g.col - 0.1) {
+          builder = u;
+          break;
+        }
+      }
+      if (!builder) continue;
+      g._barricadeProgress = (g._barricadeProgress || 0) + dt * 0.5;
+      if (g._barricadeProgress >= 1.0) {
+        g.breached = false;
+        g.hp = Math.round(g.maxHp * 0.35);
+        g._barricaded = true;
+        g._barricadeAttempted = true;
+        this._connectivityKey = '';
+        this._intactGatesTick = -1;
+        this.emitCallout('callout.barricade_up', g.col + 0.5, g.row + 0.2, PALETTE.chuAccent);
+      }
+    }
+
+    if (this.tick - this._commandEvalTick < 5) return;
+    this._commandEvalTick = this.tick;
+
+    const seen = this._seenHan || this._activeHan.filter((e) => !e.concealed);
+    this._exposedRanged = [];
+    for (const e of seen) {
+      const st = UNIT_STATS[e.type];
+      if (!st?.isRanged && e.type !== UNIT_TYPES.TREBUCHET && e.type !== UNIT_TYPES.GREAT_CROSSBOW) continue;
+      let meleeEscorts = 0;
+      for (const ally of this._activeHan) {
+        if (ally.routed || UNIT_STATS[ally.type]?.isRanged) continue;
+        if (Math.hypot(ally.x - e.x, ally.y - e.y) <= 3.1) {
+          meleeEscorts++;
+          if (meleeEscorts >= 2) break;
+        }
+      }
+      if (meleeEscorts <= 1) this._exposedRanged.push(e);
+    }
+
+    this._parapetThreats = [];
+    for (const l of this.ladders) {
+      if (l.active) this._parapetThreats.push({ col: l.col, row: l.row, x: l.col + 0.5, y: l.row + 0.5, kind: 'LADDER' });
+    }
+    for (const h of seen) {
+      if (this.isOnWall(h)) {
+        const hc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(h.x)));
+        const hr = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(h.y)));
+        this._parapetThreats.push({ col: hc, row: hr, x: h.x, y: h.y, kind: 'CLIMBER' });
+      }
+    }
+
+    // 2. Detect newly collapsed outer walls and dispatch reserves to plug breaches
+    const lostWalls = this._initialWallCount - this.walls.size;
+    if (lostWalls > this._collapsedBreaches.length) {
+      for (let r = 0; r < GRID_ROWS; r++) {
+        for (let c = Math.max(1, this._outerWallCol - 1); c < GRID_COLS - 2; c++) {
+          if (this.stage.grid[r][c] !== TERRAIN.RUBBLE) continue;
+          if (this._collapsedBreaches.some((b) => b.col === c && b.row === r)) continue;
+          this._collapsedBreaches.push({ col: c, row: r });
+          const plugger = this._activeChu.find(
+            (u) => !u.routed && !u._plugAssigned && (u.aiRole === 'RESERVE' || u.aiRole === 'GATE_GUARD') && UNIT_STATS[u.type]?.isFoot
+          );
+          if (plugger) {
+            plugger._plugAssigned = true;
+            plugger.reserveTriggered = true;
+            plugger.homeX = Math.min(GRID_COLS - 2, c + 0.8);
+            plugger.homeY = r + 0.5;
+            this.emitCallout('callout.plug_breach', plugger.x, plugger.y - 0.35, PALETTE.chuAccent);
+          }
+        }
+      }
+    }
+
+    // 3. Fallback from outer wall to inner keep when outer perimeter crumbles
+    const outerGatesBreached = this.stage.gates.filter((g) => g.col <= this._outerWallCol + 2 && g.breached).length;
+    if (
+      this._keepWallCol > this._outerWallCol + 3 &&
+      !this._keepFallbackTriggered &&
+      style !== 'XIANG_YU_LAST_STAND' &&
+      (outerGatesBreached >= 2 || lostWalls >= 2)
+    ) {
+      this._keepFallbackTriggered = true;
+      const keepWallTiles = [];
+      for (const w of this.walls.values()) {
+        if (w.col >= this._keepWallCol) keepWallTiles.push(w);
+      }
+      const keepGate = this.stage.gates.find((g) => g.col >= this._keepWallCol && !g.breached);
+      let wi = 0;
+      for (const u of this._activeChu) {
+        if (u.routed || u._sortieState !== 'IDLE') continue;
+        if (u.aiRole === 'GARRISON_ARCHER' && keepWallTiles.length > 0 && u.x < this._keepWallCol) {
+          const kw = keepWallTiles[wi++ % keepWallTiles.length];
+          u.homeX = kw.col + 0.5;
+          u.homeY = kw.row + 0.5;
+        } else if (UNIT_STATS[u.type]?.isFoot && u.x < this._keepWallCol) {
+          u.homeX = keepGate ? keepGate.col + 1.0 : Math.min(GRID_COLS - 2, this._keepWallCol + 1.2);
+          u.homeY = keepGate ? keepGate.row + 0.5 : this.stage.flagPos.row + 0.5;
+        }
+      }
+      this.emitCallout('callout.fall_back_keep', this._keepWallCol + 0.5, this.stage.flagPos.row + 0.3, PALETTE.chuAccent);
+    }
+
+    // 4. Open-gate & flank sorties against exposed Han artillery or unguarded archers
+    const sortieTriggerTick = style === 'CHEN_YU_SALLY' || style === 'WEI_BAO_FLANK_RELIEF' ? 120 : 210;
+    const intactGates = this.getActiveGates();
+    if (
+      this._exposedRanged.length > 0 &&
+      intactGates.length > 0 &&
+      this.tick >= sortieTriggerTick &&
+      this.tick >= this._sortieCooldownGlobalTick
+    ) {
+      const candidates = this._activeChu.filter(
+        (u) =>
+          !u.routed &&
+          u._sortieState === 'IDLE' &&
+          this.tick >= (u._sortieCooldownTick || 0) &&
+          u.aiRole !== 'GARRISON_ARCHER' &&
+          u.x >= this._outerWallCol &&
+          (UNIT_STATS[u.type]?.isMounted || style === 'CHEN_YU_SALLY')
+      );
+      if (candidates.length > 0) {
+        const raidSize = style === 'CHEN_YU_SALLY' || style === 'WEI_BAO_FLANK_RELIEF' ? Math.min(4, candidates.length) : Math.min(2, candidates.length);
+        const flankMode = style === 'WEI_BAO_FLANK_RELIEF' || intactGates.length >= 2;
+        const target = this._exposedRanged[0];
+        const sortedGates = intactGates.slice().sort((a, b) => {
+          if (flankMode) {
+            const ea = Math.abs(a.row - (GRID_ROWS - 1) / 2);
+            const eb = Math.abs(b.row - (GRID_ROWS - 1) / 2);
+            return eb - ea;
+          }
+          return Math.hypot(a.col + 0.5 - target.x, a.row + 0.5 - target.y) - Math.hypot(b.col + 0.5 - target.x, b.row + 0.5 - target.y);
+        });
+        const gate = sortedGates[0];
+        let isMountedSortie = false;
+        for (let i = 0; i < raidSize; i++) {
+          const s = candidates[i];
+          const tgt = this._exposedRanged[i % this._exposedRanged.length];
+          s._sortieState = 'ATTACKING';
+          s._sortieTargetId = tgt.id;
+          s._sortieGate = gate;
+          s._sortieUntilTick = this.tick + 210;
+          s.sallyTriggered = true;
+          s.reserveTriggered = true;
+          if (UNIT_STATS[s.type]?.isMounted) isMountedSortie = true;
+        }
+        this._sortieCooldownGlobalTick = this.tick + 270;
+        this.emitCallout(isMountedSortie && flankMode ? 'callout.flank_sortie' : 'callout.defender_sortie', gate.col + 0.5, gate.row + 0.2, PALETTE.chuAccent);
+      }
+    }
+  }
+
   stepTick() {
     if (this.finished) return;
-    this._stepGates();
+    this._rebuildSpatialBuckets();
+    this._seenHan = this._activeHan.filter((e) => !e.concealed);
+    this._updateCommandAI();
     this._stepReinforcements();
     this._stepFires();
     this._stepCaltrops();
     this._stepLastStand();
     super.stepTick();
-  }
-
-  // Defenders that need to cross swing the gate open for a few seconds. Attackers can rush it too.
-  _stepGates() {
-    const dt = this.fixedDt;
-    for (const g of this.stage.gates) {
-      g.sallyOpenTimer = Math.max(0, g.sallyOpenTimer - dt);
-      g.sallyCooldown = Math.max(0, g.sallyCooldown - dt);
-      if (g.breached || g.sallyOpenTimer > 0 || g.sallyCooldown > 0) continue;
-      const wantsCross = this.units.some(
-        (u) =>
-          living(u) &&
-          u.faction === FACTIONS.CHU &&
-          ((u.aiRole === 'SALLY_VANGUARD' && u.sallyTriggered) ||
-            (u.aiRole === 'RESERVE' && u.reserveTriggered) ||
-            (u.aiRole === 'FEINT_BAIT' && u.feintState === 'WITHDRAW')) &&
-          Math.hypot(u.x - (g.col + 0.5), u.y - (g.row + 0.5)) <= 2.4
-      );
-      if (!wantsCross) continue;
-      g.sallyOpenTimer = SALLY_OPEN_SEC;
-      g.sallyCooldown = SALLY_COOLDOWN_SEC;
-      this.emitCallout('callout.gate_sally', g.col + 0.5, g.row + 0.2, PALETTE.chuAccent);
-    }
   }
 
   // Seconds left before a timed relief column arrives, or null when none is pending.
@@ -440,6 +700,11 @@ export class CampaignEngine extends BattleEngine {
           prevAnimPhase: i,
           targetId: null,
           isMoving: false,
+          hasLadder: false,
+          ammo: stats.ammo ?? null,
+          aimTarget: null,
+          dockedWall: null,
+          _generalAura: false,
           reinforcement: true,
           aiRole: 'SALLY_VANGUARD',
           sallyTriggered: true,
@@ -517,7 +782,7 @@ export class CampaignEngine extends BattleEngine {
       for (const u of this.units) {
         if (!living(u) || Math.floor(u.x) !== spikes.col || Math.floor(u.y) !== spikes.row) continue;
         if (u.type === UNIT_TYPES.INFANTRY) clearing = true;
-        else if (u.type === UNIT_TYPES.CAVALRY && u.caltropSlowTimer <= 0) {
+        else if (UNIT_STATS[u.type]?.isMounted && u.caltropSlowTimer <= 0) {
           u.hp = Math.max(0, u.hp - spikes.cfg.cavDamage);
           this.applyMoraleDamage(u, spikes.cfg.cavMoraleShock, spikes.col + 0.5, spikes.row + 0.5);
           u.caltropSlowTimer = spikes.cfg.slowSec;
@@ -559,8 +824,19 @@ export class CampaignEngine extends BattleEngine {
       u.hp = Math.max(0, u.hp - (sl.burstDamage || 32));
       this.applyMoraleDamage(u, sl.burstMoraleShock || 18, u.x, u.y);
       if (u.faction === FACTIONS.CHU) this.tally.floodChuHits++;
-      const ashore = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x) + (u.faction === FACTIONS.HAN ? -1 : 1)));
-      if (this.isTilePassable(ashore, Math.floor(u.y), u.type)) u.x = ashore + 0.5;
+      const ux = Math.floor(u.x);
+      const uy = Math.floor(u.y);
+      const dir = u.faction === FACTIONS.HAN ? -1 : 1;
+      const candidates = [[dir, 0], [0, -1], [0, 1], [-dir, 0], [dir, -1], [dir, 1], [dir * 2, 0]];
+      for (const [dc, dr] of candidates) {
+        const ac = ux + dc;
+        const ar = uy + dr;
+        if (this.isTilePassable(ac, ar, u.type)) {
+          u.x = ac + 0.5;
+          u.y = ar + 0.5;
+          break;
+        }
+      }
       if (u.hp <= 0) u.alive = false;
     }
     this.emitEvent('flood', { tiles: sl.laneTiles });
@@ -572,6 +848,6 @@ export class CampaignEngine extends BattleEngine {
     const holding = (faction) => this.units.some((u) => u.faction === faction && living(u));
     if (!holding(FACTIONS.CHU)) this._finishBattle(FACTIONS.HAN, 'ROUT');
     else if (!holding(FACTIONS.HAN)) this._finishBattle(FACTIONS.CHU, 'DEFEAT');
-    else if (this.tick >= MAX_BATTLE_TICKS) this._finishBattle(FACTIONS.CHU, 'TIMEOUT');
+    else if (this.tick >= MAX_BATTLE_TICKS || this._isStalled()) this._finishBattle(FACTIONS.CHU, 'TIMEOUT');
   }
 }

@@ -18,8 +18,12 @@ export class BattleHud {
       gateText: null,
       pauseText: null,
       pauseActive: null,
+      speed05Active: null,
       speed1Active: null,
       speed2Active: null,
+      speed4Active: null,
+      momentumText: null,
+      momentumPct: null,
       bannerHidden: null,
       bannerText: null,
     };
@@ -108,7 +112,9 @@ export class BattleHud {
 
     const gates = engine.stage.gates;
     let gateText;
-    if (gates.length === 0 || gates.some((g) => g.breached)) {
+    if (gates.length === 0) {
+      gateText = t('battle.no_gate');
+    } else if (gates.some((g) => g.breached)) {
       gateText = t('battle.gate_breached');
     } else {
       const lowest = gates.reduce((min, g) => Math.min(min, g.hp), Infinity);
@@ -129,6 +135,12 @@ export class BattleHud {
       this.cache.pauseActive = battlePaused;
     }
 
+    const speed05Active = !battlePaused && battleSpeed === 0.5;
+    if (this.el.speed05Btn && this.cache.speed05Active !== speed05Active) {
+      this.el.speed05Btn.classList.toggle('active', speed05Active);
+      this.cache.speed05Active = speed05Active;
+    }
+
     const speed1Active = !battlePaused && battleSpeed === 1;
     if (this.cache.speed1Active !== speed1Active) {
       this.el.speed1Btn.classList.toggle('active', speed1Active);
@@ -139,6 +151,24 @@ export class BattleHud {
     if (this.cache.speed2Active !== speed2Active) {
       this.el.speed2Btn.classList.toggle('active', speed2Active);
       this.cache.speed2Active = speed2Active;
+    }
+
+    const speed4Active = !battlePaused && battleSpeed === 4;
+    if (this.el.speed4Btn && this.cache.speed4Active !== speed4Active) {
+      this.el.speed4Btn.classList.toggle('active', speed4Active);
+      this.cache.speed4Active = speed4Active;
+    }
+
+    const momVal = Math.floor(engine.momentum || 0);
+    const momText = String(momVal);
+    if (this.el.momentumEl && this.cache.momentumText !== momText) {
+      this.el.momentumEl.textContent = momText;
+      this.cache.momentumText = momText;
+    }
+    const momPct = `${Math.max(0, Math.min(100, engine.momentum || 0))}%`;
+    if (this.el.momentumFill && this.cache.momentumPct !== momPct) {
+      this.el.momentumFill.style.width = momPct;
+      this.cache.momentumPct = momPct;
     }
 
     const bannerHidden = !activeStratagem;
@@ -160,11 +190,16 @@ export class BattleHud {
       const node = this.stratagemNodes.get(def.id);
       if (!node) continue;
 
-      const used = !engine.stratagems.canUse(def.id);
-      const disabled = used || engine.finished;
+      const cd = Math.ceil(engine.stratagems.cooldowns?.[def.id] || 0);
+      const cost = engine.stratagems.getMomentumCost ? engine.stratagems.getMomentumCost(def.id) : 0;
+      const canUse = engine.stratagems.canUse(def.id, engine);
+      const disabled = !canUse || engine.finished;
       const isTargeting = activeStratagem === def.id;
       const titleText = t(def.nameKey);
-      const statusText = t(used ? 'battle.stratagem_used' : 'battle.stratagem_ready');
+      let statusText = t('battle.stratagem_ready');
+      if (cd > 0) statusText = `${t('battle.stratagem_used')} ${cd}s`;
+      else if (cost > 0 && (engine.momentum || 0) < cost) statusText = t('battle.stratagem_need_mom', { cost });
+      else if (cost > 0) statusText = `${t('battle.stratagem_ready')} (${cost})`;
       const descText = t(def.descKey);
 
       if (node.prevDisabled !== disabled) {

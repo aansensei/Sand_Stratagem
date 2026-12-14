@@ -14,6 +14,7 @@ class SoundEngine {
     this.master = null;
     this.lastHitTime = 0;
     this.lastArrowTime = 0;
+    this.pulseTimer = 0;
   }
 
   _ensureContext() {
@@ -196,12 +197,89 @@ class SoundEngine {
     });
   }
 
+  playHorn() {
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [130.81, 196.0].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq * 0.94, now);
+      osc.frequency.linearRampToValueAtTime(freq, now + 0.16);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 540;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(idx === 0 ? 0.12 : 0.06, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.75);
+    });
+  }
+
+  playArtilleryLaunch() {
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.24);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  playArtilleryImpact() {
+    this.playWarDrum(1.35);
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.18);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 620;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    noise.start(now);
+  }
+
+  tickBattlePulse(dt, intensity = 0.5) {
+    if (!this.enabled || !this.ctx || intensity <= 0.1) return;
+    this.pulseTimer += dt * (0.7 + intensity * 1.1);
+    if (this.pulseTimer >= 2.2) {
+      this.pulseTimer = 0;
+      this.playWarDrum(0.55 + intensity * 0.3);
+    }
+  }
+
   playStratagem(id) {
     if (id === 'CHU_SONGS') {
       this.playChuSongs();
-    } else if (id === 'AMBUSH') {
-      this.playWarDrum(1.1);
-      setTimeout(() => this.playWarDrum(1.25), 110);
+    } else if (id === 'AMBUSH' || id === 'FEIGNED_RETREAT') {
+      this.playHorn();
+      setTimeout(() => this.playWarDrum(1.2), 120);
+    } else if (id === 'FIRE_ATTACK') {
+      this.playArtilleryImpact();
     } else {
       this.playGong();
     }

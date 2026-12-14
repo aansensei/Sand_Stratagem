@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CAPTURE,
   FACTIONS,
   SIEGE_CONSTANTS,
   TERRAIN_CONFIG,
@@ -92,9 +93,25 @@ test('Han unit standing on the Chu Command Flag wins by FLAG capture', () => {
   engine.stage.gates[0].breached = true;
   engine.stage.gates[0].hp = 0;
 
-  const summary = engine.runToCompletion(60);
+  const summary = engine.runToCompletion(600);
   assert.equal(summary.winner, FACTIONS.HAN);
   assert.equal(summary.victoryReason, 'FLAG');
-  // 0.45s at 30 Hz = 14 ticks (14 / 30 = 0.4667 >= 0.45)
-  assert.equal(summary.ticks, 14);
+  // One squad alone needs the full hold time.
+  assert.ok(Math.abs(summary.ticks - CAPTURE.SECONDS * 30) <= 1, `took ${summary.ticks} ticks`);
+});
+
+test('a defender inside the circle freezes the capture', () => {
+  const { stage, doctrine } = buildScenario('chencang', 'CHU-4444');
+  const at = (id, faction, type) => ({ id, faction, type, col: stage.flagPos.col, row: stage.flagPos.row });
+  const engine = new BattleEngine({
+    stage,
+    hanDeployments: [at('han_cap', FACTIONS.HAN, UNIT_TYPES.INFANTRY)],
+    chuDeployments: [at('chu_hold', FACTIONS.CHU, UNIT_TYPES.INFANTRY)],
+    doctrine,
+    seed: 'CHU-4444',
+  });
+  for (let i = 0; i < 30; i++) engine.stepTick();
+  assert.equal(engine.captureState, 'CONTESTED');
+  assert.equal(engine.flagCaptureProgress, 0);
+  assert.equal(engine.finished, false);
 });

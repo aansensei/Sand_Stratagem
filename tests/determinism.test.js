@@ -159,5 +159,5 @@ test('stepTick stores previous unit coordinates for render interpolation', () =>
   assert.equal(engine.elapsed, 1 / 30);
   assert.equal(engine.units[0].prevX, beforeX);
   assert.equal(engine.units[0].prevY, beforeY);
-  assert.notEqual(engine.units[0].x, beforeX);
+  assert.ok(engine.units[0].x !== beforeX || engine.units[0].y !== beforeY);
 });

@@ -3,7 +3,7 @@
 
 import { createProjection, drawMist, makeMist, paintTerrain } from '../render/boardRenderer.js';
 
-const MAX_ZOOM = 3;
+const MAX_ZOOM = 3.5;
 const DRAG_SLOP = 8;
 const REPAINT_DELAY = 200;
 
@@ -150,6 +150,33 @@ export class BoardView {
     this.handlers.onZoom?.(1);
   }
 
+  // Centers the camera on a grid coordinate (gx, gy) and optionally adjusts zoom.
+  centerOn(gx, gy, nextZoom = null) {
+    if (!this.proj) return;
+    if (nextZoom !== null) {
+      this.zoom = Math.max(1, Math.min(MAX_ZOOM, nextZoom));
+      this.handlers.onZoom?.(this.zoom);
+    }
+    const [wx, wy] = this.proj.point(gx, gy);
+    this.tx = this.proj.width / 2 - wx * this.zoom;
+    this.ty = this.proj.height / 2 - wy * this.zoom;
+    this._clamp();
+    this.repaintAt = performance.now() + REPAINT_DELAY;
+  }
+
+  getViewportGridBounds() {
+    if (!this.proj) return null;
+    const invZ = 1 / this.zoom;
+    const topLeft = this.proj.toGrid(-this.tx * invZ, -this.ty * invZ);
+    const botRight = this.proj.toGrid((this.proj.width - this.tx) * invZ, (this.proj.height - this.ty) * invZ);
+    return {
+      minX: Math.min(topLeft.x, botRight.x),
+      maxX: Math.max(topLeft.x, botRight.x),
+      minY: Math.min(topLeft.y, botRight.y),
+      maxY: Math.max(topLeft.y, botRight.y),
+    };
+  }
+
   // Pans just enough to keep the cell on screen while zoomed in.
   reveal(col, row) {
     if (!this.proj || this.zoom <= 1) return;
@@ -191,7 +218,10 @@ export class BoardView {
         this.gesture = null;
       } else if (this.pointers.size === 1 && !this.suppress) {
         const cell = this._cell(at);
-        this.gesture = { start: at, tx: this.tx, ty: this.ty, moved: false, grabbed: Boolean(cell && this.handlers.onGrab(cell)) };
+        const linePaint = Boolean(cell && this.handlers.isLineMode?.(e));
+        const grabbed = !linePaint && Boolean(cell && this.handlers.onGrab(cell));
+        this.gesture = { start: at, startCell: cell, tx: this.tx, ty: this.ty, moved: false, grabbed, linePaint };
+        if (linePaint) this.handlers.onLinePreview?.(cell, cell);
       }
     });
 
@@ -214,7 +244,10 @@ export class BoardView {
       const dy = at.y - gesture.start.y;
       if (!gesture.moved && Math.hypot(dx, dy) <= DRAG_SLOP) return;
       gesture.moved = true;
-      if (gesture.grabbed) this.handlers.onDrag(this._grid(at));
+      if (gesture.linePaint) {
+        const cell = this._cell(at);
+        if (cell) this.handlers.onLinePreview?.(gesture.startCell, cell);
+      } else if (gesture.grabbed) this.handlers.onDrag(this._grid(at));
       else if (this.zoom > 1) {
         this.tx = gesture.tx + dx;
         this.ty = gesture.ty + dy;
@@ -229,7 +262,9 @@ export class BoardView {
       if (this.pointers.size < 2) this.pinch = null;
       if (gesture && !this.suppress) {
         const cell = cancelled ? null : this._cell(this._local(e));
-        if (gesture.grabbed && (gesture.moved || cancelled)) this.handlers.onDrop(cell);
+        if (gesture.linePaint) {
+          this.handlers.onLineCommit?.(cancelled ? null : gesture.startCell, cell);
+        } else if (gesture.grabbed && (gesture.moved || cancelled)) this.handlers.onDrop(cell);
         else {
           if (gesture.grabbed) this.handlers.onDrop(null);
           if (!gesture.moved && cell) this.handlers.onTap(cell);

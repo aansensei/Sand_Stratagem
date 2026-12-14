@@ -1,7 +1,7 @@
 // Unit and stratagem drawing. Squads are pre-painted sprites placed with render interpolation
 // (alpha in [0, 1]); simulation state is read and never mutated.
 
-import { FACTIONS } from '../core/constants.js';
+import { FACTIONS, UNIT_TYPES } from '../core/constants.js';
 import { CHU, GOLD, HAN, INK, OCHRE, PAPER } from './ink.js';
 import { hiddenBlot, makeSprite, pennant, squad } from './figures.js';
 
@@ -11,7 +11,7 @@ const sprites = new Map();
 function sprite(id, c, density, paint, options) {
   const key = `${id}|${Math.round(c * 2)}|${density.toFixed(2)}`;
   if (!sprites.has(key)) {
-    if (sprites.size > 60) sprites.clear();
+    if (sprites.size > 180) sprites.clear();
     sprites.set(key, makeSprite(c * 2, density, paint, options));
   }
   return sprites.get(key);
@@ -46,7 +46,7 @@ function bar(g, x, y, width, ratio, color, thickness) {
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export function renderUnits(g, units, proj, time, options = {}) {
-  const { scouted = false, isPrepPhase = false, alpha = 1, density = 2, draggingUnitId = null } = options;
+  const { scouted = false, isPrepPhase = false, alpha = 1, density = 2, draggingUnitId = null, selectedIds = null } = options;
   const { c } = proj;
 
   const items = [];
@@ -84,6 +84,31 @@ export function renderUnits(g, units, proj, time, options = {}) {
       }
     }
 
+    if (!isPrepPhase && selectedIds?.has(u.id) && !u.routed) {
+      g.save();
+      g.strokeStyle = `rgb(${HAN})`;
+      g.lineWidth = Math.max(2.2, c * 0.06);
+      g.beginPath();
+      g.ellipse(px, py + c * 0.28, c * 0.54, c * 0.21, 0, 0, Math.PI * 2);
+      g.stroke();
+      const orderTarget = u.aimTarget || (u.playerOrder && u.playerOrder.x != null ? u.playerOrder : null);
+      if (orderTarget) {
+        const [ox, oy] = proj.point(orderTarget.x, orderTarget.y);
+        g.strokeStyle = u.aimTarget ? `rgb(${GOLD})` : `rgba(${HAN},0.78)`;
+        g.lineWidth = Math.max(1.6, c * 0.045);
+        g.setLineDash([c * 0.16, c * 0.1]);
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(ox, oy);
+        g.stroke();
+        g.setLineDash([]);
+        g.beginPath();
+        g.arc(ox, oy, c * 0.12, 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.restore();
+    }
+
     if (u.deathGround && !u.routed) {
       g.strokeStyle = `rgba(${GOLD},${0.65 + Math.sin(time * 5) * 0.3})`;
       g.lineWidth = Math.max(2.5, c * 0.07);
@@ -102,6 +127,15 @@ export function renderUnits(g, units, proj, time, options = {}) {
       g.stroke();
       g.restore();
     }
+    if (!isPrepPhase && u.type === UNIT_TYPES.GENERAL && !u.routed) {
+      g.save();
+      g.strokeStyle = `rgba(${GOLD},${0.35 + Math.sin(time * 3) * 0.1})`;
+      g.lineWidth = Math.max(1.6, c * 0.04);
+      g.beginPath();
+      g.ellipse(px, py + c * 0.28, c * 0.65, c * 0.26, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
 
     g.save();
     if (u.concealed) g.globalAlpha = isHan ? 0.68 : 0.42;
@@ -113,6 +147,14 @@ export function renderUnits(g, units, proj, time, options = {}) {
     const hit = u.hitFlash > 0 ? 1.1 : 1;
     g.scale(hit, hit);
     g.drawImage(squadSprite(u, variantOf(u.id), c, density), -c, -c * 1.15, c * 2, c * 2);
+    if (!isPrepPhase && u.hasLadder && !u.routed) {
+      g.strokeStyle = '#6a4626';
+      g.lineWidth = Math.max(1.8, c * 0.05);
+      g.beginPath();
+      g.moveTo(-c * 0.32, c * 0.18);
+      g.lineTo(c * 0.26, -c * 0.28);
+      g.stroke();
+    }
     g.restore();
 
     if (!isPrepPhase && u.maxHp) {
@@ -153,6 +195,34 @@ export function renderStratagemEffects(g, stratagems, proj, time, alpha = 1) {
       pennant(ctx, c * 1.05, c * 1.55, c * 1.05, HAN);
     });
     g.drawImage(banners, x - c, y - c * 1.15, c * 2, c * 2);
+  }
+
+  for (const fz of stratagems.fireZones || []) {
+    const [fx, fy] = proj.point(fz.x, fz.y);
+    const pulse = 0.22 + Math.sin(time * 9 + fx) * 0.06;
+    g.save();
+    g.fillStyle = `rgba(217, 107, 39, ${pulse})`;
+    g.strokeStyle = 'rgba(217, 107, 39, 0.72)';
+    g.lineWidth = Math.max(1.8, c * 0.05);
+    g.beginPath();
+    g.arc(fx, fy, fz.radius * c, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.restore();
+  }
+
+  for (const mz of stratagems.mudZones || []) {
+    const [mx, my] = proj.point(mz.x, mz.y);
+    g.save();
+    g.fillStyle = 'rgba(60, 98, 109, 0.24)';
+    g.strokeStyle = 'rgba(60, 98, 109, 0.65)';
+    g.lineWidth = Math.max(1.5, c * 0.04);
+    g.setLineDash([c * 0.16, c * 0.12]);
+    g.beginPath();
+    g.arc(mx, my, mz.radius * c, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.restore();
   }
 
   for (const wave of stratagems.chuSongsWaves) {

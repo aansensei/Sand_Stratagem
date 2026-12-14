@@ -9,6 +9,7 @@ import {
   GRID_ROWS,
   HAN_DEPLOY_MAX_COL,
   TERRAIN,
+  UNIT_STATS,
   UNIT_TYPES,
 } from '../core/constants.js';
 import { topKSoftmaxSample } from '../core/rng.js';
@@ -56,9 +57,12 @@ function isTileValidForDefender(stage, col, row, unitType, occupiedSet) {
   if (occupiedSet.has(`${col},${row}`)) return false;
 
   const terrain = stage.grid[row][col];
-  if (terrain === TERRAIN.RIVER || terrain === TERRAIN.GATE) return false;
+  if (terrain === TERRAIN.RIVER || terrain === TERRAIN.GATE || terrain === TERRAIN.MOAT) return false;
   if (terrain === TERRAIN.WALL) {
     return unitType === UNIT_TYPES.ARCHER;
+  }
+  if (terrain === TERRAIN.STAIRS) {
+    return Boolean(UNIT_STATS[unitType]?.isFoot);
   }
   return true;
 }
@@ -90,52 +94,58 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
   const isOutsideWall = col < analysis.minWallCol;
   const isBehindWall = col > analysis.minWallCol;
 
+  const isMounted = Boolean(UNIT_STATS[unitType]?.isMounted);
+  const isFootMelee = Boolean(UNIT_STATS[unitType]?.isFoot && !UNIT_STATS[unitType]?.isRanged);
+
   // Terrain & Elevation Utility
-  if (unitType === UNIT_TYPES.ARCHER) {
-    if (terrain === TERRAIN.WALL) {
+  if (unitType === UNIT_TYPES.ARCHER || unitType === UNIT_TYPES.GREAT_CROSSBOW) {
+    if (terrain === TERRAIN.WALL && unitType === UNIT_TYPES.ARCHER) {
       wTerrain += 5.4;
       wElevation += 2.6;
     } else if (terrain === TERRAIN.HILL) {
       wTerrain += 4.2;
       wElevation += 2.2;
-    } else if (terrain === TERRAIN.FOREST) {
+    } else if (terrain === TERRAIN.FOREST && unitType === UNIT_TYPES.ARCHER) {
       wTerrain += 1.6;
     } else {
       wTerrain += 0.6;
     }
 
-    // Archers want firing lines covering gates / chokepoints (2..4 tiles away)
-    if (minChokeDist >= 1.4 && minChokeDist <= 4.2) {
-      wChokepoint += 3.2 - Math.abs(minChokeDist - 2.6) * 0.55;
+    // Ranged teams want firing lines covering gates / chokepoints (2..4 tiles away)
+    if (minChokeDist >= 1.4 && minChokeDist <= 4.6) {
+      wChokepoint += 3.2 - Math.abs(minChokeDist - 2.8) * 0.55;
     }
     if (isOutsideWall && terrain !== TERRAIN.HILL && terrain !== TERRAIN.FOREST) {
-      wTerrain -= 2.2; // Avoid exposing archers on open plains outside walls
+      wTerrain -= 2.2;
     }
-  } else if (unitType === UNIT_TYPES.INFANTRY) {
+    if (unitType === UNIT_TYPES.GREAT_CROSSBOW && isBehindWall) {
+      wTerrain += 2.0;
+    }
+  } else if (isFootMelee) {
     if (terrain === TERRAIN.PLAIN) wTerrain += 1.5;
     if (terrain === TERRAIN.HILL) wTerrain += 2.0;
     if (terrain === TERRAIN.FOREST) wTerrain += 1.3;
     if (terrain === TERRAIN.FORD) wTerrain += 1.8;
 
-    // Infantry strongly prefer sealing gates and fords
-    wChokepoint += Math.max(0, 4.4 - minChokeDist * 1.1) * beh.holdChoke;
+    const chokeScale = unitType === UNIT_TYPES.HEAVY_SHIELD || unitType === UNIT_TYPES.SPEARMEN ? 1.2 : 1.0;
+    wChokepoint += Math.max(0, 4.4 - minChokeDist * 1.1) * beh.holdChoke * chokeScale;
     if (minGateDist <= 1.6) {
       wChokepoint += 2.2 * beh.holdChoke;
     }
-    // Protecting the Command Flag
-    if (flagDist <= 2.4) {
+    if (unitType === UNIT_TYPES.GENERAL) {
+      wSynergy += isBehindWall ? 2.4 : 0;
+      if (flagDist <= 3.5) wSynergy += 1.8;
+    } else if (flagDist <= 2.4) {
       wSynergy += 1.2;
     }
-  } else if (unitType === UNIT_TYPES.CAVALRY) {
+  } else if (isMounted) {
     if (terrain === TERRAIN.PLAIN) wTerrain += 2.6;
     if (terrain === TERRAIN.FOREST) {
-      // Cavalry use forests as ambush staging edges in Hammer/Trap doctrines
       wTerrain += 1.2 + beh.ambushBias * 2.1;
     }
     if (terrain === TERRAIN.HILL) wTerrain += 1.8;
     if (terrain === TERRAIN.FORD) wTerrain -= 0.8;
 
-    // Cavalry prefer flanks (top rows 0..2 or bottom rows 6..8)
     const edgeProximity = Math.min(row, GRID_ROWS - 1 - row);
     if (edgeProximity <= 2) {
       wDoctrine += (2.8 - edgeProximity * 0.6) * beh.flankBias;
@@ -144,35 +154,33 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
 
   // Doctrine Spatial Modifiers
   if (doctrine.id === 'XIANG_YU_VANGUARD') {
-    if (isOutsideWall && (unitType === UNIT_TYPES.CAVALRY || unitType === UNIT_TYPES.INFANTRY)) {
+    if (isOutsideWall && (isMounted || isFootMelee)) {
       wDoctrine += 4.2 * beh.forwardDeploy;
-      // Push closer to center-left to threaten siege rams early
       wDoctrine += Math.max(0, (analysis.minWallCol - col) * 0.9);
     }
   } else if (doctrine.id === 'IRON_WALL') {
-    if (unitType === UNIT_TYPES.INFANTRY && (minGateDist <= 2.2 || terrain === TERRAIN.FORD)) {
+    if (isFootMelee && (minGateDist <= 2.2 || terrain === TERRAIN.FORD)) {
       wDoctrine += 3.0;
     }
-    if (unitType === UNIT_TYPES.CAVALRY && isBehindWall) {
-      wDoctrine += 2.4; // Reserve behind the gate
+    if (isMounted && isBehindWall) {
+      wDoctrine += 2.4;
     }
   } else if (doctrine.id === 'HAMMER_AND_ANVIL') {
-    if (unitType === UNIT_TYPES.CAVALRY && matchesFocusFlank) {
+    if (isMounted && matchesFocusFlank) {
       wDoctrine += 3.6;
       if (isOutsideWall) wDoctrine += 1.4;
     }
-    if (unitType === UNIT_TYPES.INFANTRY && Math.abs(row - 4) <= 2) {
+    if (isFootMelee && Math.abs(row - GRID_ROWS / 2) <= GRID_ROWS * 0.25) {
       wDoctrine += 1.6;
     }
   } else if (doctrine.id === 'KILL_ZONE') {
     if (unitType === UNIT_TYPES.ARCHER && (terrain === TERRAIN.WALL || terrain === TERRAIN.HILL)) {
       wDoctrine += 3.4;
     }
-    if (unitType === UNIT_TYPES.INFANTRY && col === analysis.minWallCol - 1) {
-      wDoctrine += 2.2; // Screening delay line
+    if (isFootMelee && col === analysis.minWallCol - 1) {
+      wDoctrine += 2.2;
     }
   } else if (doctrine.id === 'DECEPTIVE_TRAP') {
-    // Leave one lane light and pack ambushers directly behind the choke or in focus flank
     if (matchesFocusFlank && (isBehindWall || terrain === TERRAIN.FOREST)) {
       wDoctrine += 3.8;
     } else if (!matchesFocusFlank && isOutsideWall) {
@@ -188,19 +196,17 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
   // Synergy & Crowding
   for (const ally of placedUnits) {
     const d = manhattan(col, row, ally.col, ally.row);
-    // Infantry like standing directly in front of Archers (1..2 tiles west of archer)
     if (
-      unitType === UNIT_TYPES.INFANTRY &&
-      ally.type === UNIT_TYPES.ARCHER &&
+      isFootMelee &&
+      (ally.type === UNIT_TYPES.ARCHER || ally.type === UNIT_TYPES.GREAT_CROSSBOW) &&
       col < ally.col &&
       d <= 2.5
     ) {
       wSynergy += 2.4;
     }
-    // Cavalry like wolf-packing loosely near 1 fellow cavalry (dist 1..2)
     if (
-      unitType === UNIT_TYPES.CAVALRY &&
-      ally.type === UNIT_TYPES.CAVALRY &&
+      isMounted &&
+      UNIT_STATS[ally.type]?.isMounted &&
       d >= 1 &&
       d <= 2
     ) {
@@ -208,9 +214,9 @@ function scoreTile(col, row, unitType, stage, analysis, doctrine, placedUnits, f
     }
     // Crowding penalty if stacking too tightly on same unit type or immediate neighbor
     if (d === 1) {
-      wCrowding += ally.type === unitType ? 2.0 : 0.7;
+      wCrowding += ally.type === unitType ? 1.5 : 0.45;
     } else if (d === 2 && ally.type === unitType) {
-      wCrowding += 0.55;
+      wCrowding += 0.3;
     }
   }
 

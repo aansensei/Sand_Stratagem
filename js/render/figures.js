@@ -137,6 +137,73 @@ function ram(g, x, y, c, color) {
   pennant(g, x, base - c * 0.5, c * 0.34, color);
 }
 
+function towerShield(g, x, y, s, color) {
+  g.fillStyle = `rgb(${color})`;
+  g.strokeStyle = `rgb(${INK})`;
+  g.lineWidth = Math.max(1.4, s * 0.08);
+  g.fillRect(x - s * 0.2, y - s * 0.34, s * 0.4, s * 0.56);
+  g.strokeRect(x - s * 0.2, y - s * 0.34, s * 0.4, s * 0.56);
+  g.fillStyle = `rgb(${GOLD})`;
+  g.fillRect(x - s * 0.06, y - s * 0.14, s * 0.12, s * 0.18);
+}
+
+function bow(g, x, y, s) {
+  g.strokeStyle = `rgb(${INK})`;
+  g.lineWidth = Math.max(1.2, s * 0.06);
+  g.beginPath();
+  g.arc(x + s * 0.14, y - s * 0.5, s * 0.34, -Math.PI * 0.42, Math.PI * 0.42);
+  g.stroke();
+  brush(g, [[x - s * 0.04, y - s * 0.5], [x + s * 0.5, y - s * 0.5]], 1.1, { dry: 0, taper: 0 });
+}
+
+function siegeTowerArt(g, x, y, c, color) {
+  const base = y + c * 0.26;
+  const w = c * 0.56;
+  const h = c * 0.96;
+  wash(g, [[x - w * 0.5, base], [x - w * 0.42, base - h], [x + w * 0.42, base - h], [x + w * 0.5, base]], '124,90,56', 0.98, 7, 0.04);
+  brush(g, [[x - w * 0.5, base], [x - w * 0.42, base - h], [x + w * 0.42, base - h], [x + w * 0.5, base], [x - w * 0.5, base]], c * 0.06, { alpha: 0.96, dry: 0.15, taper: 0 });
+  for (let i = 1; i <= 2; i++) {
+    const ty = base - (h * i) / 3;
+    brush(g, [[x - w * 0.46, ty], [x + w * 0.46, ty]], c * 0.05, { alpha: 0.85, dry: 0.1, taper: 0 });
+  }
+  brush(g, [[x + w * 0.42, base - h * 0.65], [x + w * 0.84, base - h * 0.72]], c * 0.07, { color: '92,62,36', alpha: 0.95, dry: 0, taper: 0 });
+  pennant(g, x - w * 0.1, base - h, c * 0.45, color);
+  soldier(g, x - c * 0.36, base + c * 0.04, c * 0.28, color);
+}
+
+function trebuchetArt(g, x, y, c, color) {
+  const base = y + c * 0.24;
+  brush(g, [[x - c * 0.42, base], [x + c * 0.42, base]], c * 0.08, { color: '90,62,38', alpha: 0.98, dry: 0, taper: 0 });
+  brush(g, [[x - c * 0.24, base], [x, base - c * 0.62], [x + c * 0.24, base]], c * 0.07, { color: '90,62,38', alpha: 0.98, dry: 0.1, taper: 0 });
+  brush(g, [[x - c * 0.44, base - c * 0.28], [x + c * 0.36, base - c * 0.88]], c * 0.065, { color: '116,80,46', alpha: 0.98, dry: 0, taper: 0.2 });
+  g.fillStyle = `rgb(${INK})`;
+  g.fillRect(x - c * 0.48, base - c * 0.3, c * 0.18, c * 0.2);
+  g.fillStyle = 'rgb(110,104,96)';
+  g.beginPath();
+  g.arc(x + c * 0.38, base - c * 0.9, c * 0.08, 0, Math.PI * 2);
+  g.fill();
+  soldier(g, x - c * 0.34, base + c * 0.05, c * 0.28, color);
+  pennant(g, x + c * 0.18, base, c * 0.38, color);
+}
+
+function greatCrossbowArt(g, x, y, c, color) {
+  const base = y + c * 0.22;
+  brush(g, [[x - c * 0.36, base - c * 0.18], [x + c * 0.5, base - c * 0.22]], c * 0.09, { color: '96,64,36', alpha: 0.98, dry: 0, taper: 0 });
+  brush(g, [[x + c * 0.14, base - c * 0.56], [x + c * 0.36, base - c * 0.2], [x + c * 0.14, base + c * 0.14]], c * 0.075, { color: INK, alpha: 0.98, dry: 0, taper: 0 });
+  brush(g, [[x - c * 0.18, base - c * 0.2], [x + c * 0.62, base - c * 0.22]], c * 0.04, { color: GOLD, alpha: 0.98, dry: 0, taper: 0 });
+  for (const dx of [-0.18, 0.14]) {
+    g.fillStyle = 'rgb(110,78,48)';
+    g.strokeStyle = `rgb(${INK})`;
+    g.lineWidth = Math.max(1.4, c * 0.04);
+    g.beginPath();
+    g.arc(x + dx * c, base + c * 0.02, c * 0.1, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  }
+  soldier(g, x - c * 0.34, base + c * 0.05, c * 0.28, color);
+  pennant(g, x - c * 0.42, base, c * 0.38, color);
+}
+
 function squadBody(g, type, x, y, c, color) {
   if (type === 'INFANTRY') {
     pennant(g, x - c * 0.34, y + c * 0.14, c * 0.78, color);
@@ -147,6 +214,48 @@ function squadBody(g, type, x, y, c, color) {
       soldier(g, px, py, c * 0.38, color);
       shield(g, px - c * 0.04, py - c * 0.12, c * 0.3, color);
     }
+  } else if (type === 'SPEARMEN') {
+    pennant(g, x - c * 0.36, y + c * 0.14, c * 0.78, color);
+    for (const [dx, dy] of [[-0.2, 0.06], [0.02, 0.02], [0.22, 0.06], [-0.08, 0.28], [0.16, 0.28]]) {
+      const px = x + dx * c;
+      const py = y + dy * c;
+      spear(g, px + c * 0.1, py, c * 0.46);
+      soldier(g, px, py, c * 0.36, color);
+    }
+  } else if (type === 'HEAVY_SHIELD') {
+    pennant(g, x - c * 0.38, y + c * 0.12, c * 0.82, color);
+    for (const [dx, dy] of [[-0.18, 0.06], [0.08, 0.04], [0.32, 0.08], [-0.06, 0.29], [0.2, 0.3]]) {
+      const px = x + dx * c;
+      const py = y + dy * c;
+      soldier(g, px, py, c * 0.39, color);
+      towerShield(g, px + c * 0.02, py - c * 0.12, c * 0.36, color);
+    }
+  } else if (type === 'SHOCK_SWORDS') {
+    pennant(g, x - c * 0.36, y + c * 0.14, c * 0.76, color);
+    for (const [dx, dy] of [[-0.18, 0.06], [0.08, 0.02], [-0.04, 0.28], [0.22, 0.26]]) {
+      const px = x + dx * c;
+      const py = y + dy * c;
+      soldier(g, px, py, c * 0.38, color);
+      brush(g, [[px + c * 0.04, py - c * 0.16], [px + c * 0.28, py - c * 0.42]], c * 0.045, { color: INK, alpha: 0.98, dry: 0, taper: 0.5 });
+      brush(g, [[px - c * 0.08, py - c * 0.14], [px + c * 0.16, py - c * 0.38]], c * 0.04, { color: GOLD, alpha: 0.9, dry: 0, taper: 0.5 });
+    }
+  } else if (type === 'ENGINEER') {
+    pennant(g, x - c * 0.36, y + c * 0.14, c * 0.68, color);
+    for (const [dx, dy] of [[-0.16, 0.08], [0.16, 0.06], [0.0, 0.28]]) {
+      const px = x + dx * c;
+      const py = y + dy * c;
+      soldier(g, px, py, c * 0.37, color);
+      brush(g, [[px - c * 0.12, py - c * 0.22], [px + c * 0.2, py - c * 0.36]], c * 0.04, { color: '84,56,34', alpha: 0.98, dry: 0, taper: 0 });
+      brush(g, [[px + c * 0.14, py - c * 0.42], [px + c * 0.24, py - c * 0.28]], c * 0.045, { color: INK, alpha: 0.95, dry: 0, taper: 0 });
+    }
+  } else if (type === 'GENERAL') {
+    pennant(g, x - c * 0.42, y + c * 0.14, c * 0.96, GOLD);
+    pennant(g, x + c * 0.24, y + c * 0.12, c * 0.88, color);
+    horseman(g, x, y + c * 0.24, c * 0.54, color, '34,24,20');
+    g.fillStyle = `rgb(${GOLD})`;
+    g.beginPath();
+    g.arc(x, y - c * 0.44, c * 0.09, 0, Math.PI * 2);
+    g.fill();
   } else if (type === 'ARCHER') {
     pennant(g, x - c * 0.36, y + c * 0.14, c * 0.72, color);
     for (const [dx, dy] of [[-0.16, 0.06], [0.18, 0.02], [-0.04, 0.3], [0.28, 0.27]]) {
@@ -155,11 +264,23 @@ function squadBody(g, type, x, y, c, color) {
       soldier(g, px, py, c * 0.38, color);
       crossbow(g, px, py, c * 0.36);
     }
+  } else if (type === 'HORSE_ARCHER') {
+    pennant(g, x - c * 0.4, y + c * 0.12, c * 0.76, color);
+    for (const [hx, hy, coat] of [[-0.14, 0.14, '108,70,42'], [0.18, 0.28, '62,44,32']]) {
+      horseman(g, x + hx * c, y + hy * c, c * 0.4, color, coat);
+      bow(g, x + hx * c + c * 0.06, y + hy * c - c * 0.04, c * 0.38);
+    }
   } else if (type === 'CAVALRY') {
     pennant(g, x - c * 0.4, y + c * 0.12, c * 0.8, color);
     horseman(g, x - c * 0.02, y + c * 0.08, c * 0.42, color, '40,30,24');
     horseman(g, x + c * 0.2, y + c * 0.31, c * 0.42, color, '108,70,42');
     horseman(g, x - c * 0.24, y + c * 0.34, c * 0.42, color, '20,17,16');
+  } else if (type === 'SIEGE_TOWER') {
+    siegeTowerArt(g, x, y, c, color);
+  } else if (type === 'TREBUCHET') {
+    trebuchetArt(g, x, y, c, color);
+  } else if (type === 'GREAT_CROSSBOW') {
+    greatCrossbowArt(g, x, y, c, color);
   } else {
     ram(g, x, y, c, color);
   }

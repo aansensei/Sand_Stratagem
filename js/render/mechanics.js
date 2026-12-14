@@ -1,6 +1,7 @@
 // Live drawing of the campaign field mechanics: spikes, fires, watchtowers, the dam and its flood lane,
 // relief markers and night mist. Before the battle it reads the stage; during it, the engine state.
 
+import { GRID_COLS, GRID_ROWS } from '../core/constants.js';
 import { CHU, GOLD, INK, reseed, tower } from './ink.js';
 
 const WATER = '62,104,116';
@@ -190,7 +191,7 @@ export function drawNight(g, stage, units, proj) {
   const mist = stage.campaign?.mechanics?.find((m) => m.type === 'NIGHT_MIST');
   if (!mist) return;
   const [x0, y0] = proj.point(0, 0);
-  const [x1, y1] = proj.point(14, 9);
+  const [x1, y1] = proj.point(GRID_COLS, GRID_ROWS);
   const left = Math.min(x0, x1);
   const top = Math.min(y0, y1);
   const width = Math.ceil(Math.abs(x1 - x0));

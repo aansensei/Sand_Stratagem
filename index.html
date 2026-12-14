@@ -80,6 +80,11 @@
           <span class="label" data-i18n="menu.skirmish"></span>
           <small id="menu-seed"></small>
         </button>
+        <button class="menu-item" data-go="custom" data-desc="menu.custom_desc">
+          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+          <span class="label" data-i18n="menu.custom"></span>
+        </button>
         <button class="menu-item" data-go="guide" data-desc="menu.guide_desc">
           <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
           <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
@@ -130,6 +135,75 @@
         <button class="cta-brush" id="btn-skirmish-enter">
           <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
           <span data-i18n="skirmish.enter"></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" data-screen="custom">
+    <header class="topbar">
+      <button class="back-btn">← <span data-i18n="common.back"></span></button>
+      <h2 class="topbar-title" data-i18n="menu.custom"></h2>
+    </header>
+    <div class="sheet-stage">
+      <div class="ink-sheet custom-sheet">
+        <div class="custom-top">
+          <span class="section-label" data-i18n="custom.source"></span>
+          <div class="seg-group" id="custom-source-group">
+            <button class="seg-btn on" data-custom-source="SEEDED" data-i18n="custom.source_seeded"></button>
+            <button class="seg-btn" data-custom-source="CAMPAIGN" data-i18n="custom.source_campaign"></button>
+            <button class="seg-btn" data-custom-source="EDITOR" data-i18n="custom.source_editor"></button>
+          </div>
+        </div>
+
+        <div id="custom-seeded-box" class="seed-row">
+          <input id="custom-seed" class="ink-input" type="text" maxlength="12" value="CHU-2026" autocomplete="off" spellcheck="false">
+          <button class="ink-btn" id="btn-custom-reroll" data-i18n="hud.new_seed"></button>
+        </div>
+
+        <div id="custom-campaign-box" class="hidden">
+          <label for="custom-stage-select" class="section-label" data-i18n="custom.stage_label"></label>
+          <select id="custom-stage-select" class="custom-select"></select>
+        </div>
+
+        <div id="custom-editor-box" class="hidden custom-editor">
+          <div class="custom-brushes" id="custom-brushes"></div>
+          <canvas id="custom-editor-canvas" width="576" height="336"></canvas>
+          <div class="row-between">
+            <p class="small-note" id="custom-valid-note"></p>
+            <button class="ink-btn" id="btn-custom-reset-map" data-i18n="custom.editor_reset"></button>
+          </div>
+        </div>
+
+        <div class="custom-params">
+          <label><span data-i18n="custom.han_gold"></span><input id="custom-han-gold" class="custom-num" type="number" min="200" max="4000" step="50" value="1400"></label>
+          <label><span data-i18n="custom.han_prov"></span><input id="custom-han-prov" class="custom-num" type="number" min="100" max="2000" step="50" value="650"></label>
+          <label><span data-i18n="custom.chu_gold"></span><input id="custom-chu-gold" class="custom-num" type="number" min="200" max="4000" step="50" value="1300"></label>
+          <label><span data-i18n="custom.ai_diff"></span>
+            <select id="custom-ai-diff" class="custom-select">
+              <option value="RECRUIT" data-i18n="custom.diff_recruit"></option>
+              <option value="STANDARD" selected data-i18n="custom.diff_standard"></option>
+              <option value="VETERAN" data-i18n="custom.diff_veteran"></option>
+            </select>
+          </label>
+          <label><span data-i18n="custom.doctrine"></span>
+            <select id="custom-doctrine" class="custom-select"></select>
+          </label>
+        </div>
+
+        <div class="custom-share">
+          <span class="section-label" data-i18n="custom.share_label"></span>
+          <div class="seed-row">
+            <input id="custom-share-code" class="ink-input custom-code-input" type="text" autocomplete="off" spellcheck="false">
+            <button class="ink-btn" id="btn-custom-copy" data-i18n="custom.share_copy"></button>
+            <button class="ink-btn" id="btn-custom-import" data-i18n="custom.share_import"></button>
+          </div>
+          <p class="small-note" id="custom-share-status"></p>
+        </div>
+
+        <button class="cta-brush" id="btn-custom-launch">
+          <svg class="smear-bg" aria-hidden="true"><use href="#smear"/></svg>
+          <span data-i18n="custom.launch"></span>
         </button>
       </div>
     </div>
@@ -198,6 +272,7 @@
         <span class="topbar-phase" id="phase-badge"></span>
       </div>
       <div class="board-tools" role="toolbar">
+        <button class="tool-btn hidden" id="btn-jump-fight" data-i18n="war.jump_fight"></button>
         <button class="tool-btn" id="btn-zoom-out" data-i18n-title="war.zoom_out">−</button>
         <output class="zoom-readout" id="zoom-readout">100%</output>
         <button class="tool-btn" id="btn-zoom-in" data-i18n-title="war.zoom_in">+</button>
@@ -209,6 +284,7 @@
     <div class="war-layout">
       <div class="board-stage" id="board-stage" tabindex="0" role="application">
         <canvas id="war-canvas"></canvas>
+        <canvas id="battle-minimap" class="battle-minimap hidden" width="168" height="98"></canvas>
         <button class="target-banner hidden" id="targeting-banner" type="button"></button>
         <div class="tile-readout hidden" id="hover-inspector" aria-live="polite"></div>
       </div>
@@ -263,12 +339,31 @@
 
         <div class="panel hidden" id="panel-deployment">
           <h3 class="section-label" data-i18n="deploy.reserves"></h3>
+          <div class="deploy-modes" id="deploy-modes">
+            <button class="seg-btn on" data-deploy-mode="single" data-i18n="deploy.mode_single"></button>
+            <button class="seg-btn" data-deploy-mode="group" data-i18n="deploy.mode_group"></button>
+            <button class="seg-btn" data-deploy-mode="line" data-i18n="deploy.mode_line"></button>
+          </div>
           <div class="ledger-scroll">
             <div class="reserve-list" id="reserve-tray"></div>
             <p class="empty-state hidden" id="all-deployed" data-i18n="deploy.all_deployed"></p>
             <div class="pair">
               <button class="ink-btn" id="btn-auto-deploy" data-i18n="deploy.auto_deploy"></button>
               <button class="ink-btn chu" id="btn-clear-deploy" data-i18n="deploy.clear_deploy"></button>
+            </div>
+            <div class="preset-row wide-only" id="preset-row">
+              <div class="preset-slot">
+                <button class="ink-btn" data-preset-load="1"><span data-i18n="deploy.preset_load"></span> 1</button>
+                <button class="ink-btn" data-preset-save="1"><span data-i18n="deploy.preset_save"></span> 1</button>
+              </div>
+              <div class="preset-slot">
+                <button class="ink-btn" data-preset-load="2"><span data-i18n="deploy.preset_load"></span> 2</button>
+                <button class="ink-btn" data-preset-save="2"><span data-i18n="deploy.preset_save"></span> 2</button>
+              </div>
+              <div class="preset-slot">
+                <button class="ink-btn" data-preset-load="3"><span data-i18n="deploy.preset_load"></span> 3</button>
+                <button class="ink-btn" data-preset-save="3"><span data-i18n="deploy.preset_save"></span> 3</button>
+              </div>
             </div>
             <button class="ink-btn hidden" id="btn-take-back" data-i18n="deploy.take_back"></button>
             <p class="small-note wide-only" data-i18n="deploy.instructions"></p>
@@ -291,8 +386,27 @@
           </div>
           <div class="speed-row">
             <button class="speed-btn" id="btn-pause"></button>
+            <button class="speed-btn" id="btn-speed-05x">0.5x</button>
             <button class="speed-btn" id="btn-speed-1x">1x</button>
             <button class="speed-btn" id="btn-speed-2x">2x</button>
+            <button class="speed-btn" id="btn-speed-4x">4x</button>
+          </div>
+          <p class="empty-state hidden" id="replay-pill" data-i18n="battle.replay_badge"></p>
+          <div class="momentum-box" id="momentum-box">
+            <div class="momentum-row"><span class="stat-label" data-i18n="battle.momentum"></span><strong class="stat-val gold" id="battle-momentum">0</strong></div>
+            <div class="momentum-track"><div class="momentum-fill" id="battle-momentum-fill"></div></div>
+          </div>
+          <div class="order-bar" id="order-bar">
+            <div class="row-between">
+              <span class="section-label" data-i18n="battle.orders"></span>
+              <span class="small-note" id="order-sel-count"></span>
+            </div>
+            <div class="order-btns">
+              <button class="seg-btn" id="btn-order-advance" data-i18n="battle.order_advance"></button>
+              <button class="seg-btn" id="btn-order-hold" data-i18n="battle.order_hold"></button>
+              <button class="seg-btn" id="btn-order-retreat" data-i18n="battle.order_retreat"></button>
+              <button class="seg-btn" id="btn-order-clear" data-i18n="battle.order_clear"></button>
+            </div>
           </div>
           <div class="ledger-scroll">
             <h3 class="section-label wide-only" data-i18n="battle.stratagems"></h3>
@@ -328,6 +442,7 @@
         <div class="result-grid" id="result-stats"></div>
         <div class="result-actions">
           <button class="ink-btn han" id="btn-next-stage" data-i18n="result.next_stage"></button>
+          <button class="ink-btn hidden" id="btn-watch-replay" data-i18n="result.watch_replay"></button>
           <button class="ink-btn" id="btn-replay-same" data-i18n="result.replay_same"></button>
           <button class="ink-btn" id="btn-replay-new" data-i18n="result.replay_new"></button>
           <button class="ink-btn" id="btn-result-menu" data-i18n="result.back_menu"></button>

@@ -7,15 +7,54 @@
 import { FACTIONS, PALETTE } from '../core/constants.js';
 import { t } from '../core/i18n.js';
 
-const MAX_ARROWS = 90;
-const MAX_PARTICLES = 220;
+const MAX_ARROWS = 160;
+const MAX_PARTICLES = 320;
 const MAX_CALLOUTS = 40;
+const MAX_BEAMS = 32;
+const MAX_SCARS = 140;
+
+// Places rectangular label boxes cleanly in screen space with zero pairwise overlap.
+export function resolveCalloutBoxes(entries, width, height) {
+  const placed = [];
+  for (const item of entries) {
+    const hw = item.w * 0.5;
+    const hh = item.h * 0.5;
+    let x = Math.max(hw + 4, Math.min(width - hw - 4, item.x));
+    let y = Math.max(hh + 4, Math.min(height - hh - 4, item.y));
+    let placedOk = false;
+    for (let ring = 0; ring < 24 && !placedOk; ring++) {
+      const candidates =
+        ring === 0
+          ? [[x, y]]
+          : [
+              [x, y - ring * item.h],
+              [x + (ring % 2 ? 1 : -1) * Math.ceil(ring / 2) * (item.w * 0.65), y - Math.floor(ring / 3) * item.h],
+              [x, y + ring * item.h],
+            ];
+      for (const [cx0, cy0] of candidates) {
+        const cx = Math.max(hw + 4, Math.min(width - hw - 4, cx0));
+        const cy = Math.max(hh + 4, Math.min(height - hh - 4, cy0));
+        const hits = placed.some((b) => Math.abs(b.x - cx) < (b.w + item.w) * 0.5 && Math.abs(b.y - cy) < (b.h + item.h) * 0.5);
+        if (!hits) {
+          x = cx;
+          y = cy;
+          placedOk = true;
+          break;
+        }
+      }
+    }
+    placed.push({ ...item, x, y });
+  }
+  return placed;
+}
 
 export class FxPool {
   constructor() {
     this.arrows = Array.from({ length: MAX_ARROWS }, () => ({ active: false }));
     this.particles = Array.from({ length: MAX_PARTICLES }, () => ({ active: false }));
     this.callouts = Array.from({ length: MAX_CALLOUTS }, () => ({ active: false }));
+    this.beams = Array.from({ length: MAX_BEAMS }, () => ({ active: false }));
+    this.scars = [];
     this.shakeTime = 0;
     this.shakeIntensity = 0;
   }
@@ -24,8 +63,47 @@ export class FxPool {
     for (const a of this.arrows) a.active = false;
     for (const p of this.particles) p.active = false;
     for (const c of this.callouts) c.active = false;
+    for (const b of this.beams) b.active = false;
+    this.scars.length = 0;
     this.shakeTime = 0;
     this.shakeIntensity = 0;
+  }
+
+  spawnScar(x, y, kind = 'fallen', color = PALETTE.ink, radius = 0.28) {
+    if (this.scars.length >= MAX_SCARS) this.scars.shift();
+    this.scars.push({
+      x,
+      y,
+      kind,
+      color,
+      radius,
+      angle: Math.random() * Math.PI * 2,
+    });
+  }
+
+  spawnGreatBolt(fromX, fromY, toX, toY, faction) {
+    const slot = this.beams.find((b) => !b.active) || this.beams[0];
+    slot.active = true;
+    slot.kind = 'bolt';
+    slot.fromX = fromX;
+    slot.fromY = fromY;
+    slot.toX = toX;
+    slot.toY = toY;
+    slot.faction = faction;
+    slot.elapsed = 0;
+    slot.duration = 0.28;
+  }
+
+  spawnImpactRing(x, y, radius, color = PALETTE.chuAccent) {
+    const slot = this.beams.find((b) => !b.active) || this.beams[0];
+    slot.active = true;
+    slot.kind = 'ring';
+    slot.x = x;
+    slot.y = y;
+    slot.radius = radius;
+    slot.color = color;
+    slot.elapsed = 0;
+    slot.duration = 0.45;
   }
 
   triggerShake(intensity = 6, duration = 0.32) {
@@ -90,12 +168,16 @@ export class FxPool {
     }
   }
 
-  spawnCallout(i18nKey, x, y, color = '#f5e6c8') {
+  spawnCallout(i18nKey, x, y, color = '#f5e6c8', params = null) {
+    const dup = this.callouts.some(
+      (c) => c.active && c.key === i18nKey && c.elapsed < 0.6 && Math.hypot(c.x - x, c.y - y) < 2.6
+    );
+    if (dup) return;
     const slot = this.callouts.find((c) => !c.active) || this.callouts[0];
-    // Callouts raised at nearly the same spot stack upward so the words stay readable.
     slot.stack = this.callouts.filter((c) => c.active && c !== slot && c.elapsed < 0.8 && Math.abs(c.x - x) < 1.4 && Math.abs(c.y - y) < 0.8).length;
     slot.active = true;
     slot.key = i18nKey;
+    slot.params = params;
     slot.x = x;
     slot.y = y;
     slot.elapsed = 0;
@@ -141,6 +223,14 @@ export class FxPool {
         c.active = false;
       }
     }
+
+    for (const b of this.beams) {
+      if (!b.active) continue;
+      b.elapsed += dt;
+      if (b.elapsed >= b.duration) {
+        b.active = false;
+      }
+    }
   }
 
   getShakeOffset() {
@@ -150,6 +240,38 @@ export class FxPool {
       x: (Math.random() - 0.5) * mag * 2,
       y: (Math.random() - 0.5) * mag * 2,
     };
+  }
+
+  // Ground scars rendered beneath squads: fallen shields, broken splinters, and soot craters.
+  renderGround(ctx, proj) {
+    if (this.scars.length === 0) return;
+    const c = proj.c;
+    ctx.save();
+    for (const s of this.scars) {
+      const [px, py] = proj.point(s.x, s.y);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(s.angle);
+      if (s.kind === 'crater') {
+        ctx.fillStyle = 'rgba(34, 28, 24, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s.radius * c, s.radius * 0.65 * c, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = s.color === PALETTE.hanPrimary ? 'rgba(28, 94, 82, 0.32)' : 'rgba(140, 38, 30, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, c * 0.24, c * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(20, 17, 16, 0.45)';
+        ctx.lineWidth = Math.max(1.2, c * 0.03);
+        ctx.beginPath();
+        ctx.moveTo(-c * 0.16, -c * 0.05);
+        ctx.lineTo(c * 0.16, c * 0.05);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   // Positions are stored in grid units; arcs and rising motion are applied in screen space.
@@ -195,28 +317,63 @@ export class FxPool {
       ctx.restore();
     }
 
+    for (const b of this.beams) {
+      if (!b.active) continue;
+      const p = b.elapsed / b.duration;
+      const alpha = Math.max(0, 1 - p);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (b.kind === 'bolt') {
+        const [fx, fy] = proj.point(b.fromX, b.fromY);
+        const [tx, ty] = proj.point(b.toX, b.toY);
+        ctx.strokeStyle = b.faction === FACTIONS.HAN ? PALETTE.hanPrimary : PALETTE.chuPrimary;
+        ctx.lineWidth = Math.max(3, c * 0.09);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.strokeStyle = '#f5e6c8';
+        ctx.lineWidth = Math.max(1.2, c * 0.035);
+        ctx.stroke();
+      } else {
+        const [rx, ry] = proj.point(b.x, b.y);
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = Math.max(2.2, c * 0.07 * alpha);
+        ctx.beginPath();
+        ctx.arc(rx, ry, Math.max(0.2, b.radius * p) * c, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const pendingCallouts = [];
     for (const callout of this.callouts) {
       if (!callout.active) continue;
       const progress = callout.elapsed / callout.duration;
       const alpha = progress < 0.7 ? 1 : Math.max(0, (1 - progress) / 0.3);
       const [px, py] = proj.point(callout.x, callout.y);
-      const rise = callout.elapsed * 0.48 * c + callout.stack * Math.max(15, c * 0.36);
-      const text = t(callout.key);
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
+      const rise = callout.elapsed * 0.48 * c;
+      const text = t(callout.key, callout.params);
       const fontSize = Math.max(13, Math.round(c * 0.32));
       ctx.font = `800 ${fontSize}px "Alegreya SC", Georgia, serif`;
+      const w = ctx.measureText(text).width + 10;
+      const h = fontSize + 7;
+      pendingCallouts.push({ callout, text, fontSize, alpha, x: px, y: py - rise, w, h });
+    }
+    const resolved = resolveCalloutBoxes(pendingCallouts, proj.width, proj.height);
+    for (const box of resolved) {
+      ctx.save();
+      ctx.globalAlpha = box.alpha;
+      ctx.font = `800 ${box.fontSize}px "Alegreya SC", Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const half = ctx.measureText(text).width / 2 + 4;
-      const x = Math.max(half, Math.min(proj.width - half, px));
       ctx.lineWidth = 4;
       ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(20, 15, 12, 0.92)';
-      ctx.strokeText(text, x, py - rise);
-      ctx.fillStyle = callout.color;
-      ctx.fillText(text, x, py - rise);
+      ctx.strokeText(box.text, box.x, box.y);
+      ctx.fillStyle = box.callout.color;
+      ctx.fillText(box.text, box.x, box.y);
       ctx.restore();
     }
   }

@@ -1,7 +1,7 @@
 // War table renderer: projects the 14x9 grid onto the view (turned a quarter in tall views),
 // paints the static landscape from the stage map, and draws the live gate, flag and markers.
 
-import { GRID_COLS, GRID_ROWS, HAN_DEPLOY_MAX_COL, TERRAIN } from '../core/constants.js';
+import { CAPTURE, FACTIONS, GRID_COLS, GRID_ROWS, HAN_DEPLOY_MAX_COL, TERRAIN } from '../core/constants.js';
 import {
   CHU,
   GOLD,
@@ -243,6 +243,39 @@ export function paintTerrain(g, stage, proj, key) {
     })
   );
 
+  // Moats, wall stairs, and rubble patches.
+  grid.forEach((line, row) =>
+    line.forEach((terrain, col) => {
+      if (terrain === TERRAIN.MOAT) {
+        reseed(key, 'moat', col, row);
+        const [x, y] = proj.center(col, row);
+        wash(g, oval(x, y, c * 0.48, c * 0.42), '48,68,78', 0.56, 5, 0.3);
+        g.strokeStyle = `rgba(${INK},0.34)`;
+        g.lineWidth = Math.max(1.2, c * 0.035);
+        g.strokeRect(x - c * 0.42, y - c * 0.42, c * 0.84, c * 0.84);
+      } else if (terrain === TERRAIN.STAIRS) {
+        const [x, y] = proj.center(col, row);
+        wash(g, oval(x, y, c * 0.42, c * 0.38), '136,123,105', 0.48, 4, 0.2);
+        g.strokeStyle = `rgba(${INK},0.46)`;
+        g.lineWidth = Math.max(1.4, c * 0.04);
+        for (let s = -2; s <= 2; s++) {
+          const sy = y + s * c * 0.12;
+          g.beginPath();
+          g.moveTo(x - c * 0.28, sy);
+          g.lineTo(x + c * 0.28, sy);
+          g.stroke();
+        }
+      } else if (terrain === TERRAIN.RUBBLE) {
+        reseed(key, 'rubble', col, row);
+        const [x, y] = proj.center(col, row);
+        wash(g, oval(x, y, c * 0.44, c * 0.36), '126,112,96', 0.45, 5, 0.3);
+        for (let i = 0; i < 4; i++) {
+          rock(g, x + between(-0.26, 0.26) * c, y + between(-0.22, 0.22) * c, c * between(0.14, 0.22));
+        }
+      }
+    })
+  );
+
   // Faint corner ticks mark the cells without boxing them in.
   g.strokeStyle = `rgba(${INK},0.16)`;
   g.lineWidth = 1;
@@ -313,6 +346,239 @@ function gateSprite(c, density, breached) {
   return gateSprites.get(id);
 }
 
+// Live siege geometry: collapsed wall rubble, wall cracks, moat bridges, ladders, and artillery stones.
+export function drawSiegeObjects(g, engine, proj, time, alpha = 1) {
+  if (!engine) return;
+  const { c } = proj;
+
+  // Bridged or partially filled moats
+  if (engine.moats) {
+    for (const m of engine.moats.values()) {
+      const [x, y] = proj.center(m.col, m.row);
+      if (m.bridged) {
+        g.fillStyle = '#9b7b4f';
+        g.strokeStyle = `rgba(${INK},0.75)`;
+        g.lineWidth = Math.max(1.2, c * 0.03);
+        g.fillRect(x - c * 0.42, y - c * 0.3, c * 0.84, c * 0.6);
+        g.strokeRect(x - c * 0.42, y - c * 0.3, c * 0.84, c * 0.6);
+        for (let p = -0.26; p <= 0.28; p += 0.18) {
+          g.beginPath();
+          g.moveTo(x + p * c, y - c * 0.3);
+          g.lineTo(x + p * c, y + c * 0.3);
+          g.stroke();
+        }
+      } else if (m.fillProgress > 0.02) {
+        const ratio = Math.min(1, m.fillProgress / (m.fillNeeded || 2.5));
+        g.fillStyle = 'rgba(182,155,112,0.85)';
+        g.fillRect(x - c * 0.36, y + c * 0.3, c * 0.72 * ratio, c * 0.12);
+      }
+    }
+  }
+
+  // Collapsed wall rubble overlays and active wall damage cracks
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let col = 0; col < GRID_COLS; col++) {
+      if (engine.stage.grid[r][col] === TERRAIN.RUBBLE && !engine.walls.has(`${col},${r}`)) {
+        const wKey = `${col},${r}`;
+        const [x, y] = proj.center(col, r);
+        // Paint rubble patch if tile originally held a wall or tower
+        g.fillStyle = '#cfc0a2';
+        g.beginPath();
+        g.ellipse(x, y, c * 0.48, c * 0.42, 0, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#7c6e5f';
+        for (let i = 0; i < 4; i++) {
+          const ox = ((i % 2) * 2 - 1) * c * 0.18;
+          const oy = (i < 2 ? -1 : 1) * c * 0.14;
+          g.beginPath();
+          g.arc(x + ox, y + oy, c * 0.1, 0, Math.PI * 2);
+          g.fill();
+        }
+        void wKey;
+      }
+    }
+  }
+  if (engine.walls) {
+    for (const w of engine.walls.values()) {
+      const ratio = w.hp / (w.maxHp || 420);
+      if (ratio >= 0.96) continue;
+      const [x, y] = proj.center(w.col, w.row);
+      g.strokeStyle = `rgba(${INK},${0.55 + (1 - ratio) * 0.4})`;
+      g.lineWidth = Math.max(1.5, c * 0.045);
+      g.beginPath();
+      g.moveTo(x - c * 0.28, y - c * 0.24);
+      g.lineTo(x + c * 0.04, y + c * 0.03);
+      g.lineTo(x + c * 0.26, y - c * 0.1);
+      if (ratio < 0.65) {
+        g.moveTo(x + c * 0.04, y + c * 0.03);
+        g.lineTo(x - c * 0.16, y + c * 0.3);
+        g.moveTo(x - c * 0.22, y + c * 0.12);
+        g.lineTo(x + c * 0.18, y + c * 0.24);
+      }
+      if (ratio < 0.32) {
+        g.moveTo(x - c * 0.06, y - c * 0.34);
+        g.lineTo(x + c * 0.12, y + c * 0.34);
+        g.moveTo(x + c * 0.26, y + c * 0.08);
+        g.lineTo(x - c * 0.3, y - c * 0.04);
+      }
+      g.stroke();
+    }
+  }
+
+  // Defender wall ballistae / engines
+  if (engine.wallEngines) {
+    for (const eng of engine.wallEngines) {
+      if (!eng.alive) continue;
+      const [x, y] = proj.center(eng.col, eng.row);
+      g.save();
+      g.strokeStyle = `rgb(${CHU})`;
+      g.lineWidth = Math.max(2, c * 0.055);
+      g.beginPath();
+      g.arc(x, y - c * 0.12, c * 0.16, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(x - c * 0.22, y - c * 0.12);
+      g.lineTo(x + c * 0.08, y - c * 0.12);
+      g.stroke();
+      g.restore();
+    }
+  }
+
+  // Active scaling ladders
+  if (engine.ladders) {
+    for (const l of engine.ladders) {
+      if (!l.active) continue;
+      const [fx, fy] = proj.center(l.fromCol, l.fromRow);
+      const [tx, ty] = proj.center(l.col, l.row);
+      const mx = fx + (tx - fx) * 0.15;
+      const my = fy + (ty - fy) * 0.15;
+      const dx = tx - mx;
+      const dy = ty - my;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * c * 0.12;
+      const ny = (dx / len) * c * 0.12;
+      g.save();
+      g.strokeStyle = '#6a4626';
+      g.lineWidth = Math.max(2, c * 0.055);
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(mx + nx, my + ny);
+      g.lineTo(tx + nx, ty + ny);
+      g.moveTo(mx - nx, my - ny);
+      g.lineTo(tx - nx, ty - ny);
+      for (let s = 0.2; s <= 0.85; s += 0.2) {
+        const rx = mx + dx * s;
+        const ry = my + dy * s;
+        g.moveTo(rx + nx, ry + ny);
+        g.lineTo(rx - nx, ry - ny);
+      }
+      g.stroke();
+      const climberNear = engine.units.some(
+        (u) => u.alive && !u.routed && u.faction === FACTIONS.HAN && Math.hypot(u.x - (l.fromCol + 0.5), u.y - (l.fromRow + 0.5)) <= 1.25
+      );
+      if (climberNear) {
+        const climbS = (time * 1.4) % 1;
+        g.fillStyle = `rgb(${HAN})`;
+        g.beginPath();
+        g.arc(mx + dx * climbS, my + dy * climbS, c * 0.08, 0, Math.PI * 2);
+        g.fill();
+      }
+      if (l.pushProgress > 0.05) {
+        g.strokeStyle = `rgb(${CHU})`;
+        g.lineWidth = Math.max(2.5, c * 0.06);
+        g.beginPath();
+        g.arc(tx, ty, c * 0.24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * l.pushProgress);
+        g.stroke();
+      }
+      g.restore();
+    }
+  }
+
+  // Docked Siege Tower drawbridges
+  for (const u of engine.units) {
+    if (!u.alive || u.routed || !u.dockedWall) continue;
+    const [fx, fy] = proj.point(u.x, u.y);
+    const [tx, ty] = proj.center(u.dockedWall.col, u.dockedWall.row);
+    g.save();
+    g.strokeStyle = '#5c3d22';
+    g.lineWidth = Math.max(5, c * 0.2);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(fx, fy);
+    g.lineTo(tx, ty);
+    g.stroke();
+    g.restore();
+  }
+
+  // Defender active sortie and retreat tactical vectors
+  for (const u of engine.units) {
+    if (!u.alive || u.routed || !u._sortieState || u._sortieState === 'IDLE') continue;
+    let tx = null;
+    let ty = null;
+    if (u._sortieState === 'ATTACKING' && u._sortieTargetId) {
+      const tgt = engine.units.find((e) => e.id === u._sortieTargetId && e.alive);
+      if (tgt) {
+        tx = tgt.x;
+        ty = tgt.y;
+      }
+    } else if (u._sortieState === 'RETREATING' && u._retreatTarget) {
+      tx = u._retreatTarget.x;
+      ty = u._retreatTarget.y;
+    }
+    if (tx == null) continue;
+    const [sx, sy] = proj.point(u.x, u.y);
+    const [ex, ey] = proj.point(tx, ty);
+    g.save();
+    g.strokeStyle = u._sortieState === 'RETREATING' ? `rgba(${GOLD},0.72)` : `rgba(${CHU},0.55)`;
+    g.lineWidth = Math.max(1.5, c * 0.045);
+    g.setLineDash([c * 0.16, c * 0.12]);
+    g.beginPath();
+    g.moveTo(sx, sy);
+    g.lineTo(ex, ey);
+    g.stroke();
+    g.restore();
+  }
+
+  // Flying Trebuchet stones & heavy parapet bolts
+  if (engine.projectiles) {
+    for (const p of engine.projectiles) {
+      const x = p.prevX !== undefined ? p.prevX + (p.x - p.prevX) * alpha : p.x;
+      const y = p.prevY !== undefined ? p.prevY + (p.y - p.prevY) * alpha : p.y;
+      const [px, py] = proj.point(x, y);
+      const t = Math.max(0, Math.min(1, p.progress));
+      const arcLift = p.kind === 'STONE' ? 4 * t * (1 - t) * c * 1.45 : 4 * t * (1 - t) * c * 0.45;
+      // Ground shadow
+      g.fillStyle = `rgba(${INK},0.22)`;
+      g.beginPath();
+      g.ellipse(px, py + c * 0.06, c * (p.kind === 'STONE' ? 0.16 : 0.1), c * 0.07, 0, 0, Math.PI * 2);
+      g.fill();
+      // Projectile body
+      g.save();
+      g.translate(px, py - arcLift);
+      if (p.kind === 'STONE') {
+        g.fillStyle = '#574e46';
+        g.strokeStyle = `rgb(${INK})`;
+        g.lineWidth = Math.max(1.4, c * 0.04);
+        g.beginPath();
+        g.arc(0, 0, c * 0.14, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      } else {
+        const ang = Math.atan2(p.toY - p.fromY, p.toX - p.fromX);
+        g.rotate(ang);
+        g.strokeStyle = `rgb(${CHU})`;
+        g.lineWidth = Math.max(2.2, c * 0.065);
+        g.beginPath();
+        g.moveTo(-c * 0.2, 0);
+        g.lineTo(c * 0.2, 0);
+        g.stroke();
+      }
+      g.restore();
+    }
+  }
+  void time;
+}
+
 // Gates stand above the cached terrain so their state and health stay live.
 export function drawGates(g, gates, proj, density) {
   const { c } = proj;
@@ -350,9 +616,32 @@ export function drawGates(g, gates, proj, density) {
   }
 }
 
-export function drawFlag(g, stage, proj, time) {
+export function drawFlag(g, stage, proj, time, capture = null) {
   const { c } = proj;
   const [fx, fy] = proj.center(stage.flagPos.col, stage.flagPos.row);
+
+  // The strongpoint circle, with an arc that fills as the attackers take it.
+  const radius = c * CAPTURE.RADIUS;
+  const contested = capture?.state === 'CONTESTED';
+  g.save();
+  g.beginPath();
+  g.arc(fx, fy, radius, 0, Math.PI * 2);
+  g.fillStyle = `rgba(${capture?.state === 'TAKING' ? HAN : CHU},0.1)`;
+  g.fill();
+  g.setLineDash([c * 0.22, c * 0.16]);
+  g.lineWidth = Math.max(1.5, c * 0.045);
+  g.strokeStyle = contested ? `rgb(${GOLD})` : `rgba(${CHU},0.65)`;
+  g.stroke();
+  g.setLineDash([]);
+  if (capture && capture.ratio > 0) {
+    g.beginPath();
+    g.arc(fx, fy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, capture.ratio));
+    g.lineWidth = Math.max(4, c * 0.14);
+    g.lineCap = 'round';
+    g.strokeStyle = `rgb(${contested ? GOLD : HAN})`;
+    g.stroke();
+  }
+  g.restore();
   const x = fx + c * 0.3;
   const base = fy + c * 0.34;
   const height = c * 1.2;
@@ -452,6 +741,60 @@ export function makeMist(width, height, density) {
     },
     { halo: false }
   );
+}
+
+export function drawMinimap(g, stage, units, bounds, width, height) {
+  g.clearRect(0, 0, width, height);
+  g.fillStyle = '#e5d8bc';
+  g.fillRect(0, 0, width, height);
+
+  const cw = width / GRID_COLS;
+  const ch = height / GRID_ROWS;
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const t = stage.grid[r][c];
+      if (t === TERRAIN.PLAIN) continue;
+      if (t === TERRAIN.RIVER) g.fillStyle = '#4f737f';
+      else if (t === TERRAIN.MOAT) g.fillStyle = '#395763';
+      else if (t === TERRAIN.FORD) g.fillStyle = '#8aa19d';
+      else if (t === TERRAIN.FOREST) g.fillStyle = '#607358';
+      else if (t === TERRAIN.HILL) g.fillStyle = '#b49c73';
+      else if (t === TERRAIN.STAIRS) g.fillStyle = '#887b69';
+      else if (t === TERRAIN.RUBBLE) g.fillStyle = '#9f8b71';
+      else if (t === TERRAIN.WALL) g.fillStyle = '#47403a';
+      else if (t === TERRAIN.GATE) {
+        const gt = stage.gates.find((x) => x.col === c && x.row === r);
+        g.fillStyle = gt?.breached ? '#9f8b71' : '#7b492c';
+      }
+      g.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+    }
+  }
+
+  // Flag marker
+  g.fillStyle = `rgb(${CHU})`;
+  g.fillRect(stage.flagPos.col * cw, stage.flagPos.row * ch, Math.max(3, cw), Math.max(3, ch));
+
+  // Unit dots
+  const dotR = Math.max(1.8, Math.min(cw, ch) * 0.36);
+  for (const u of units) {
+    if (u.alive === false || u.fled || u.routed) continue;
+    if (u.concealed && u.faction === 'CHU') continue;
+    g.fillStyle = u.faction === 'HAN' ? `rgb(${HAN})` : `rgb(${CHU})`;
+    g.beginPath();
+    g.arc(u.x * cw, u.y * ch, dotR, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Viewport box
+  if (bounds) {
+    const vx = Math.max(0, bounds.minX) * cw;
+    const vy = Math.max(0, bounds.minY) * ch;
+    const vw = (Math.min(GRID_COLS, bounds.maxX) - Math.max(0, bounds.minX)) * cw;
+    const vh = (Math.min(GRID_ROWS, bounds.maxY) - Math.max(0, bounds.minY)) * ch;
+    g.strokeStyle = `rgb(${INK})`;
+    g.lineWidth = 1.5;
+    g.strokeRect(vx + 0.5, vy + 0.5, Math.max(4, vw - 1), Math.max(4, vh - 1));
+  }
 }
 
 export function drawMist(g, sprite, proj, time) {

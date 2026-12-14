@@ -6,6 +6,9 @@ import { isUnlocked, judgeSeals, loadProgress, recordVictory } from '../js/core/
 import { CAMPAIGN_CHAPTERS, CAMPAIGN_STAGES } from '../js/data/campaign.js';
 import { isDeathGroundTile } from '../js/sim/battleEngine.js';
 import { buildScenario, createEngine } from '../js/sim/scenario.js';
+import { buildStageInstance } from '../js/data/stages.js';
+
+import { SeededRNG } from '../js/core/rng.js';
 
 function battle(stageId, army, seed = 'CHU-2024') {
   const { stage, doctrine, chuPlan } = buildScenario(stageId, seed);
@@ -16,8 +19,9 @@ function battle(stageId, army, seed = 'CHU-2024') {
 test('every campaign battle has a full map, both languages and a seal it can award', () => {
   assert.equal(CAMPAIGN_STAGES.length, 24);
   for (const stage of CAMPAIGN_STAGES) {
-    assert.equal(stage.mapRows.length, GRID_ROWS, stage.id);
-    assert.ok(stage.mapRows.every((row) => row.length === GRID_COLS), stage.id);
+    const inst = buildStageInstance(stage.id, new SeededRNG('MAP-CHK'));
+    assert.equal(inst.grid.length, GRID_ROWS, stage.id);
+    assert.ok(inst.grid.every((row) => row.length === GRID_COLS), stage.id);
     const { winKey, lossKey, seal3 } = stage.campaign;
     for (const key of [stage.nameKey, stage.subtitleKey, stage.briefKey, winKey, lossKey, seal3.descKey]) {
       assert.ok(DICTIONARY.vi[key] && DICTIONARY.en[key], `${stage.id}: ${key}`);

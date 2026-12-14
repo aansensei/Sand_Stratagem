@@ -3,6 +3,7 @@
 // War table phases: LOGISTICS, DEPLOYMENT, BATTLE, RESULT, stepped at a fixed 30 Hz with render interpolation.
 
 import {
+  CAPTURE,
   FACTIONS,
   GAME_STATES,
   GRID_COLS,
@@ -24,6 +25,13 @@ import { CAMPAIGN_STAGES } from './data/campaign.js';
 import { DOCTRINES } from './ai/aiDoctrine.js';
 import { isDeathGroundTile } from './sim/battleEngine.js';
 import { buildScenario, createEngine } from './sim/scenario.js';
+import {
+  buildCustomScenario,
+  createBlankCustomGrid,
+  decodeCustomShareCode,
+  encodeCustomShareCode,
+  validateCustomMap,
+} from './data/customBattle.js';
 import { isUnlocked, judgeSeals, loadProgress, recordVictory, resetProgress, stageIndex } from './core/progress.js';
 import { renderBriefing, renderCampaign } from './ui/campaignScreen.js';
 import { drawMechanics, drawNight } from './render/mechanics.js';
@@ -33,6 +41,8 @@ import {
   drawDeployZone,
   drawFlag,
   drawGates,
+  drawMinimap,
+  drawSiegeObjects,
   drawTargetArea,
   paintTerrain,
 } from './render/boardRenderer.js';
@@ -50,9 +60,20 @@ const MAX_SIM_STEPS_PER_FRAME = 6;
 const RESULT_DELAY_MS = 1100;
 const PEEK_MS = 2400;
 const SETTINGS_KEY = 'sand_stratagem_settings';
+const FORMATIONS_KEY = 'sand_stratagem_formations_v1';
 const SEED_PATTERN = /^[A-Z0-9-]{3,12}$/;
 const FULL_UNLOCKS = { units: UNIT_ORDER, stratagems: Object.keys(STRATAGEMS), scouts: true, besiege: true };
-const GUIDE_TERRAIN = [TERRAIN.FOREST, TERRAIN.HILL, TERRAIN.RIVER, TERRAIN.FORD, TERRAIN.WALL, TERRAIN.GATE];
+const GUIDE_TERRAIN = [
+  TERRAIN.FOREST,
+  TERRAIN.HILL,
+  TERRAIN.RIVER,
+  TERRAIN.FORD,
+  TERRAIN.MOAT,
+  TERRAIN.STAIRS,
+  TERRAIN.WALL,
+  TERRAIN.GATE,
+  TERRAIN.RUBBLE,
+];
 
 const $ = (id) => document.getElementById(id);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
@@ -97,6 +118,8 @@ class WarTableApp {
     this.hanDeployments = [];
     this.selectedReserveType = UNIT_TYPES.INFANTRY;
     this.selectedUnitId = null;
+    this.deployMode = 'single';
+    this.linePreviewCells = [];
     this.dragging = null;
     this.nextHanId = 1;
 
@@ -104,6 +127,9 @@ class WarTableApp {
     this.battlePaused = false;
     this.battleSpeed = 1;
     this.activeStratagem = null;
+    this.selectedBattleIds = new Set();
+    this.replayMode = false;
+    this.lastReplayInputs = null;
     this.lastResult = null;
     this.simAccumulator = 0;
     this.renderAlpha = 1;
@@ -113,6 +139,21 @@ class WarTableApp {
     this.keyboardCursor = false;
     this.hover = null;
     this.peek = null;
+    this.customCfg = {
+      source: 'SEEDED',
+      seed: createSeedCode('CHU'),
+      stageId: CAMPAIGN_STAGES[0].id,
+      playerGold: 1400,
+      playerProvisions: 650,
+      enemyBudget: 1300,
+      aiDiff: 'STANDARD',
+      doctrineId: 'AUTO',
+      besiegeDays: 0,
+      ...createBlankCustomGrid(),
+    };
+    this.customBrush = TERRAIN.WALL;
+    this._customPainting = false;
+    this.isCustomMatch = false;
     this.ledgerHidden = false;
     this.returnToPause = false;
     this.onConfirm = null;
@@ -134,6 +175,9 @@ class WarTableApp {
       onDrag: (at) => this._dragUnit(at),
       onDrop: (cell) => this._dropUnit(cell),
       onHover: (cell) => this._hoverCell(cell),
+      isLineMode: (e) => this.state === GAME_STATES.DEPLOYMENT && (this.deployMode === 'line' || e?.shiftKey),
+      onLinePreview: (a, b) => this._updateLinePreview(a, b),
+      onLineCommit: (a, b) => this._commitLinePaint(a, b),
       onZoom: (zoom) => {
         $('zoom-readout').textContent = `${Math.round(zoom * 100)}%`;
       },
@@ -146,8 +190,12 @@ class WarTableApp {
         chuCount: $('battle-chu-count'),
         gateHp: $('battle-gate-hp'),
         pauseBtn: $('btn-pause'),
+        speed05Btn: $('btn-speed-05x'),
         speed1Btn: $('btn-speed-1x'),
         speed2Btn: $('btn-speed-2x'),
+        speed4Btn: $('btn-speed-4x'),
+        momentumEl: $('battle-momentum'),
+        momentumFill: $('battle-momentum-fill'),
         targetingBanner: $('targeting-banner'),
         stratagemList: $('stratagem-list'),
       },
@@ -160,6 +208,7 @@ class WarTableApp {
 
     this._buildUnitLists();
     this._bindScreens();
+    this._bindCustom();
     this._bindWarTable();
     this._bindInput();
 
@@ -184,6 +233,7 @@ class WarTableApp {
     else this.scene.start();
 
     if (name === 'skirmish') this._renderSkirmish();
+    if (name === 'custom') this._renderCustom();
     if (name === 'campaign') this._renderCampaign();
     if (name === 'settings') this._syncSettings();
 
@@ -191,6 +241,7 @@ class WarTableApp {
       menu: '.menu-item.on',
       campaign: '.camp-node.open, .camp-node:not(:disabled)',
       skirmish: '#btn-skirmish-enter',
+      custom: '#btn-custom-launch',
       guide: '.back-btn',
       settings: '.back-btn',
       war: '#board-stage',
@@ -214,7 +265,8 @@ class WarTableApp {
       if (this.state === GAME_STATES.BATTLE) return this._openPause();
       if (this.state === GAME_STATES.DEPLOYMENT) return this._setState(GAME_STATES.LOGISTICS);
       if (this.state === GAME_STATES.LOGISTICS) {
-        return this._confirm('confirm.leave', () => this._leaveWar(this.stageId === 'skirmish' ? 'skirmish' : 'campaign'));
+        const dest = this.isCustomMatch ? 'custom' : this.stageId === 'skirmish' ? 'skirmish' : 'campaign';
+        return this._confirm('confirm.leave', () => this._leaveWar(dest));
       }
       return undefined;
     }
@@ -328,8 +380,20 @@ class WarTableApp {
     });
     $('range-volume').addEventListener('change', () => soundEngine.playWarDrum(1));
 
-    $('btn-replay-same').addEventListener('click', () => this._startStage(this.stageId, this.seed));
-    $('btn-replay-new').addEventListener('click', () => this._startStage(this.stageId, createSeedCode('CHU')));
+    $('btn-watch-replay').addEventListener('click', () => {
+      if (!this.lastReplayInputs) return;
+      soundEngine.playWarDrum(1.0);
+      this._launchBattle(this.lastReplayInputs);
+    });
+    $('btn-replay-same').addEventListener('click', () => {
+      if (this.isCustomMatch) this._startCustomBattle(this.seed);
+      else this._startStage(this.stageId, this.seed);
+    });
+    $('btn-replay-new').addEventListener('click', () => {
+      const nextSeed = createSeedCode('CHU');
+      if (this.isCustomMatch) this._startCustomBattle(nextSeed);
+      else this._startStage(this.stageId, nextSeed);
+    });
     $('btn-next-stage').addEventListener('click', () => {
       const next = CAMPAIGN_STAGES[stageIndex(this.stageId) + 1];
       if (!next) return;
@@ -377,7 +441,41 @@ class WarTableApp {
     $('btn-zoom-in').addEventListener('click', () => this.board.zoomBy(1.3));
     $('btn-zoom-out').addEventListener('click', () => this.board.zoomBy(1 / 1.3));
     $('btn-zoom-fit').addEventListener('click', () => this.board.fit());
+    $('btn-jump-fight').addEventListener('click', () => this._jumpToFighting());
     $('btn-toggle-ledger').addEventListener('click', () => this._toggleLedger());
+
+    const minimap = $('battle-minimap');
+    let minimapPanning = false;
+    const panFromMinimap = (e) => {
+      if (!this.stage) return;
+      const rect = minimap.getBoundingClientRect();
+      const gx = Math.max(0, Math.min(GRID_COLS, ((e.clientX - rect.left) / rect.width) * GRID_COLS));
+      const gy = Math.max(0, Math.min(GRID_ROWS, ((e.clientY - rect.top) / rect.height) * GRID_ROWS));
+      this.board.centerOn(gx, gy, Math.max(this.board.zoom, 1.65));
+    };
+    minimap.addEventListener('pointerdown', (e) => {
+      minimapPanning = true;
+      minimap.setPointerCapture(e.pointerId);
+      panFromMinimap(e);
+    });
+    minimap.addEventListener('pointermove', (e) => {
+      if (minimapPanning) panFromMinimap(e);
+    });
+    minimap.addEventListener('pointerup', () => { minimapPanning = false; });
+    minimap.addEventListener('pointercancel', () => { minimapPanning = false; });
+
+    document.querySelectorAll('[data-deploy-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.deployMode = btn.dataset.deployMode;
+        document.querySelectorAll('[data-deploy-mode]').forEach((b) => b.classList.toggle('on', b === btn));
+      });
+    });
+    document.querySelectorAll('[data-preset-save]').forEach((btn) => {
+      btn.addEventListener('click', () => this._saveFormation(btn.dataset.presetSave));
+    });
+    document.querySelectorAll('[data-preset-load]').forEach((btn) => {
+      btn.addEventListener('click', () => this._loadFormation(btn.dataset.presetLoad));
+    });
 
     $('btn-more').addEventListener('click', () => $('panel-logistics').classList.add('more-open'));
     document.querySelector('.more-close').addEventListener('click', () => $('panel-logistics').classList.remove('more-open'));
@@ -431,13 +529,20 @@ class WarTableApp {
     });
 
     $('btn-pause').addEventListener('click', () => this._togglePause());
-    for (const [id, speed] of [['btn-speed-1x', 1], ['btn-speed-2x', 2]]) {
+    for (const [id, speed] of [['btn-speed-05x', 0.5], ['btn-speed-1x', 1], ['btn-speed-2x', 2], ['btn-speed-4x', 4]]) {
       $(id).addEventListener('click', () => {
         this.battleSpeed = speed;
         this.battlePaused = false;
         this._updateBattleUI();
       });
     }
+    $('btn-order-advance').addEventListener('click', () => this._issueSelectedOrder({ kind: 'ADVANCE' }));
+    $('btn-order-hold').addEventListener('click', () => this._issueSelectedOrder({ kind: 'HOLD' }));
+    $('btn-order-retreat').addEventListener('click', () => this._issueSelectedOrder({ kind: 'FALL_BACK' }));
+    $('btn-order-clear').addEventListener('click', () => {
+      this.selectedBattleIds.clear();
+      this._updateBattleUI();
+    });
     $('btn-retreat').addEventListener('click', () => this._confirm('confirm.retreat', () => this._retreat()));
     $('targeting-banner').addEventListener('click', () => {
       this.activeStratagem = null;
@@ -624,11 +729,74 @@ class WarTableApp {
         return;
       }
       this.selectedUnitId = null;
-      if (!this._placeReserveAt(col, row)) this._updateDeploymentUI();
-    } else if (this.state === GAME_STATES.BATTLE && this.activeStratagem && this.engine) {
-      if (this.engine.activateStratagem(this.activeStratagem, { x: col + 0.5, y: row + 0.5 })) {
-        this.activeStratagem = null;
+      if (this.deployMode === 'group') {
+        if (!this._placeGroupAt(col, row, 5)) this._updateDeploymentUI();
+      } else if (!this._placeReserveAt(col, row)) {
+        this._updateDeploymentUI();
+      }
+    } else if (this.state === GAME_STATES.BATTLE && this.engine && !this.replayMode) {
+      if (this.activeStratagem) {
+        if (this.engine.activateStratagem(this.activeStratagem, { x: col + 0.5, y: row + 0.5 })) {
+          this.activeStratagem = null;
+          this._updateBattleUI();
+        }
+        return;
+      }
+
+      const gx = col + 0.5;
+      const gy = row + 0.5;
+      let clickedHan = null;
+      let bestHanDist = 0.85;
+      for (const u of this.engine.units) {
+        if (!u.alive || u.routed || u.faction !== FACTIONS.HAN) continue;
+        const d = Math.hypot(u.x - gx, u.y - gy);
+        if (d < bestHanDist) {
+          bestHanDist = d;
+          clickedHan = u;
+        }
+      }
+      if (clickedHan) {
+        if (this.selectedBattleIds.has(clickedHan.id)) {
+          this.selectedBattleIds.clear();
+        } else {
+          this.selectedBattleIds.clear();
+          for (const u of this.engine.units) {
+            if (u.alive && !u.routed && u.faction === FACTIONS.HAN && u.type === clickedHan.type && Math.hypot(u.x - clickedHan.x, u.y - clickedHan.y) <= 2.4) {
+              this.selectedBattleIds.add(u.id);
+            }
+          }
+          soundEngine.playTokenPlace();
+        }
         this._updateBattleUI();
+        return;
+      }
+
+      if (this.selectedBattleIds.size > 0) {
+        let clickedChu = null;
+        let bestChuDist = 0.85;
+        for (const u of this.engine.units) {
+          if (!u.alive || u.routed || u.concealed || u.faction !== FACTIONS.CHU) continue;
+          const d = Math.hypot(u.x - gx, u.y - gy);
+          if (d < bestChuDist) {
+            bestChuDist = d;
+            clickedChu = u;
+          }
+        }
+        const selectedUnits = this.engine.units.filter((u) => this.selectedBattleIds.has(u.id) && u.alive && !u.routed);
+        if (selectedUnits.length > 0 && selectedUnits.every((u) => u.type === UNIT_TYPES.TREBUCHET)) {
+          let aimed = false;
+          for (const treb of selectedUnits) {
+            if (this.engine.issueArtilleryAim(treb.id, gx, gy)) aimed = true;
+          }
+          if (aimed) {
+            this.fx.spawnImpactRing(gx, gy, UNIT_STATS.TREBUCHET.splashRadius || 1.35, PALETTE.hanAccent);
+            soundEngine.playTokenPlace();
+          }
+        } else if (clickedChu) {
+          this._issueSelectedOrder({ kind: 'FOCUS', targetId: clickedChu.id });
+        } else {
+          this._issueSelectedOrder({ kind: 'MOVE', x: gx, y: gy });
+        }
       }
     }
   }
@@ -676,12 +844,9 @@ class WarTableApp {
   // Lists and texts
 
   _emptyCounts() {
-    return {
-      [UNIT_TYPES.INFANTRY]: 0,
-      [UNIT_TYPES.CAVALRY]: 0,
-      [UNIT_TYPES.ARCHER]: 0,
-      [UNIT_TYPES.SIEGE_RAM]: 0,
-    };
+    const counts = {};
+    for (const type of UNIT_ORDER) counts[type] = 0;
+    return counts;
   }
 
   // Rows are built once and updated in place, so focus stays on the button being pressed.
@@ -764,6 +929,7 @@ class WarTableApp {
     this._syncSettings();
     this._syncHeader();
     if (this.screen === 'skirmish') this._renderSkirmish();
+    if (this.screen === 'custom') this._renderCustom();
     if (this.state === GAME_STATES.LOGISTICS) this._updateLogisticsUI();
     if (this.state === GAME_STATES.DEPLOYMENT) this._updateDeploymentUI();
     if (this.state === GAME_STATES.BATTLE) this._updateBattleUI();
@@ -836,9 +1002,262 @@ class WarTableApp {
     drawFlag(g, stage, proj, 0);
   }
 
+  _bindCustom() {
+    const brushList = [
+      TERRAIN.PLAIN,
+      TERRAIN.FOREST,
+      TERRAIN.HILL,
+      TERRAIN.RIVER,
+      TERRAIN.FORD,
+      TERRAIN.MOAT,
+      TERRAIN.STAIRS,
+      TERRAIN.WALL,
+      TERRAIN.GATE,
+      'FLAG',
+    ];
+    const brushBar = $('custom-brushes');
+    brushBar.innerHTML = '';
+    this.customBrushBtns = {};
+    for (const b of brushList) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn';
+      btn.dataset.brush = b;
+      brushBar.appendChild(btn);
+      this.customBrushBtns[b] = btn;
+      btn.addEventListener('click', () => {
+        this.customBrush = b;
+        this._syncCustomBrushes();
+      });
+    }
+
+    document.querySelectorAll('[data-custom-source]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.customCfg.source = btn.dataset.customSource;
+        this._renderCustom();
+      });
+    });
+
+    $('custom-seed').addEventListener('input', (e) => {
+      this.customCfg.seed = e.target.value.trim().toUpperCase();
+      this._renderCustom();
+    });
+    $('btn-custom-reroll').addEventListener('click', () => {
+      this.customCfg.seed = createSeedCode('CHU');
+      this._renderCustom();
+      soundEngine.playTokenPlace();
+    });
+    $('custom-stage-select').addEventListener('change', (e) => {
+      this.customCfg.stageId = e.target.value;
+      this._syncCustomShareCode();
+    });
+    $('custom-han-gold').addEventListener('change', (e) => {
+      this.customCfg.playerGold = Math.max(200, Math.min(4000, Number(e.target.value) || 1200));
+      this._renderCustom();
+    });
+    $('custom-han-prov').addEventListener('change', (e) => {
+      this.customCfg.playerProvisions = Math.max(100, Math.min(2000, Number(e.target.value) || 550));
+      this._renderCustom();
+    });
+    $('custom-chu-gold').addEventListener('change', (e) => {
+      this.customCfg.enemyBudget = Math.max(200, Math.min(4000, Number(e.target.value) || 1200));
+      this._renderCustom();
+    });
+    $('custom-ai-diff').addEventListener('change', (e) => {
+      this.customCfg.aiDiff = e.target.value;
+      this._renderCustom();
+    });
+    $('custom-doctrine').addEventListener('change', (e) => {
+      this.customCfg.doctrineId = e.target.value;
+      this._renderCustom();
+    });
+    $('btn-custom-reset-map').addEventListener('click', () => {
+      const blank = createBlankCustomGrid();
+      this.customCfg.grid = blank.grid;
+      this.customCfg.flagPos = blank.flagPos;
+      this._renderCustom();
+      soundEngine.playTokenPlace();
+    });
+
+    const edCanvas = $('custom-editor-canvas');
+    const paintAt = (e) => {
+      const rect = edCanvas.getBoundingClientRect();
+      const col = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(((e.clientX - rect.left) / rect.width) * GRID_COLS)));
+      const row = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(((e.clientY - rect.top) / rect.height) * GRID_ROWS)));
+      if (this.customBrush === 'FLAG') {
+        if (col > HAN_DEPLOY_MAX_COL) this.customCfg.flagPos = { col, row };
+      } else {
+        this.customCfg.grid[row][col] = this.customBrush;
+      }
+      this._renderCustom();
+    };
+    edCanvas.addEventListener('pointerdown', (e) => {
+      this._customPainting = true;
+      paintAt(e);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (this._customPainting && this.screen === 'custom' && this.customCfg.source === 'EDITOR') paintAt(e);
+    });
+    window.addEventListener('pointerup', () => {
+      this._customPainting = false;
+    });
+
+    $('btn-custom-copy').addEventListener('click', () => {
+      const code = $('custom-share-code').value;
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).catch(() => {});
+      $('custom-share-status').textContent = t('custom.share_copied');
+    });
+    $('btn-custom-import').addEventListener('click', () => {
+      const decoded = decodeCustomShareCode($('custom-share-code').value);
+      if (!decoded) {
+        $('custom-share-status').textContent = t('custom.share_invalid');
+        return;
+      }
+      const blank = createBlankCustomGrid();
+      this.customCfg = {
+        ...decoded,
+        grid: decoded.grid || this.customCfg.grid || blank.grid,
+      };
+      $('custom-share-status').textContent = '';
+      this._renderCustom();
+      soundEngine.playGong();
+    });
+    $('btn-custom-launch').addEventListener('click', () => {
+      soundEngine.playGong();
+      this._startCustomBattle();
+    });
+  }
+
+  _syncCustomBrushes() {
+    if (!this.customBrushBtns) return;
+    for (const [b, btn] of Object.entries(this.customBrushBtns)) {
+      btn.classList.toggle('on', b === this.customBrush);
+      btn.textContent = b === 'FLAG' ? t('custom.brush_flag') : t(TERRAIN_CONFIG[b].nameKey);
+    }
+  }
+
+  _syncCustomShareCode() {
+    $('custom-share-code').value = encodeCustomShareCode(this.customCfg);
+  }
+
+  _renderCustom() {
+    const src = this.customCfg.source;
+    document.querySelectorAll('[data-custom-source]').forEach((btn) => btn.classList.toggle('on', btn.dataset.customSource === src));
+    $('custom-seeded-box').classList.toggle('hidden', src !== 'SEEDED');
+    $('custom-campaign-box').classList.toggle('hidden', src !== 'CAMPAIGN');
+    $('custom-editor-box').classList.toggle('hidden', src !== 'EDITOR');
+
+    const seedOk = src !== 'SEEDED' || SEED_PATTERN.test(this.customCfg.seed);
+    $('custom-seed').value = this.customCfg.seed;
+    $('custom-seed').setAttribute('aria-invalid', String(!seedOk));
+
+    const stageSelect = $('custom-stage-select');
+    const clearedOrOpen = CAMPAIGN_STAGES.filter((s) => this.progress.records[s.id] || isUnlocked(this.progress, s.id));
+    const stagePool = clearedOrOpen.length > 0 ? clearedOrOpen : [CAMPAIGN_STAGES[0]];
+    stageSelect.innerHTML = stagePool.map((s) => `<option value="${s.id}">${t(s.nameKey)}</option>`).join('');
+    if (!stagePool.some((s) => s.id === this.customCfg.stageId)) this.customCfg.stageId = stagePool[0].id;
+    stageSelect.value = this.customCfg.stageId;
+
+    const docSelect = $('custom-doctrine');
+    docSelect.innerHTML = [
+      `<option value="AUTO">${t('custom.doctrine_auto')}</option>`,
+      ...Object.values(DOCTRINES).map((d) => `<option value="${d.id}">${t(d.nameKey)}</option>`),
+    ].join('');
+    docSelect.value = this.customCfg.doctrineId || 'AUTO';
+
+    $('custom-han-gold').value = this.customCfg.playerGold;
+    $('custom-han-prov').value = this.customCfg.playerProvisions;
+    $('custom-chu-gold').value = this.customCfg.enemyBudget;
+    $('custom-ai-diff').value = this.customCfg.aiDiff;
+
+    let mapValid = true;
+    if (src === 'EDITOR') {
+      this._syncCustomBrushes();
+      const chk = validateCustomMap(this.customCfg.grid, this.customCfg.flagPos);
+      mapValid = chk.valid;
+      $('custom-valid-note').textContent = t(chk.valid ? 'custom.map_ok' : chk.reasonKey);
+      this._drawCustomEditorCanvas();
+    }
+
+    $('btn-custom-launch').disabled = !seedOk || !mapValid;
+    this._syncCustomShareCode();
+  }
+
+  _drawCustomEditorCanvas() {
+    const canvas = $('custom-editor-canvas');
+    const g = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    const cw = w / GRID_COLS;
+    const ch = h / GRID_ROWS;
+    g.clearRect(0, 0, w, h);
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const t = this.customCfg.grid[r][c];
+        g.fillStyle = TERRAIN_CONFIG[t]?.color || '#e5d8bc';
+        g.fillRect(c * cw, r * ch, cw, ch);
+        g.strokeStyle = 'rgba(20, 17, 16, 0.2)';
+        g.lineWidth = 1;
+        g.strokeRect(c * cw, r * ch, cw, ch);
+      }
+    }
+    // Han deploy divider
+    g.strokeStyle = PALETTE.hanPrimary;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo((HAN_DEPLOY_MAX_COL + 1) * cw, 0);
+    g.lineTo((HAN_DEPLOY_MAX_COL + 1) * cw, h);
+    g.stroke();
+
+    // Flag marker
+    const fc = this.customCfg.flagPos.col;
+    const fr = this.customCfg.flagPos.row;
+    g.fillStyle = PALETTE.chuPrimary;
+    g.beginPath();
+    g.arc((fc + 0.5) * cw, (fr + 0.5) * ch, Math.min(cw, ch) * 0.35, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  _startCustomBattle(overrideSeed = null) {
+    const seed = overrideSeed || this.customCfg.seed || createSeedCode('CHU');
+    this.isCustomMatch = true;
+    this.stageId = 'custom';
+    this.seed = seed;
+
+    const scenario = buildCustomScenario({ ...this.customCfg, seed });
+    this.stage = scenario.stage;
+    this.doctrine = scenario.doctrine;
+    this.chuPlan = scenario.chuPlan;
+
+    this.scouted = false;
+    this.besiegeDays = this.customCfg.besiegeDays || 0;
+    this.recruited = this._emptyCounts();
+    this.hanDeployments = [];
+    this.engine = null;
+    this.activeStratagem = null;
+    this.lastResult = null;
+    this.simAccumulator = 0;
+    this.renderAlpha = 1;
+    this.fx.reset();
+    this.hover = null;
+    this.peek = null;
+    this.cursor = { col: 3, row: 4 };
+    this.returnToPause = false;
+    this.lastSeals = null;
+    this.unlocks = FULL_UNLOCKS;
+    this.battleHud.setAllowed(this.unlocks.stratagems);
+
+    this._seedDefaultStarterRoster();
+    this._applyBesiegePreviewToGates();
+    this.show('war');
+    this.board.setStage(this.stage, `custom|${seed}|${this.customCfg.source}`);
+    this._setState(GAME_STATES.LOGISTICS);
+  }
+
   // War table flow
 
   _startStage(stageId, seed) {
+    this.isCustomMatch = false;
     this.stageId = stageId;
     this.seed = seed;
 
@@ -873,20 +1292,40 @@ class WarTableApp {
   }
 
   _seedDefaultStarterRoster() {
-    const starter = [
+    const cycle = [
       UNIT_TYPES.INFANTRY,
-      UNIT_TYPES.INFANTRY,
+      UNIT_TYPES.SPEARMEN,
       UNIT_TYPES.ARCHER,
-      UNIT_TYPES.SIEGE_RAM,
+      UNIT_TYPES.HEAVY_SHIELD,
       UNIT_TYPES.CAVALRY,
+      UNIT_TYPES.SHOCK_SWORDS,
+      UNIT_TYPES.ARCHER,
+      UNIT_TYPES.HORSE_ARCHER,
+      UNIT_TYPES.ENGINEER,
+      UNIT_TYPES.SIEGE_RAM,
+      UNIT_TYPES.GREAT_CROSSBOW,
+      UNIT_TYPES.GENERAL,
+      UNIT_TYPES.TREBUCHET,
+      UNIT_TYPES.SIEGE_TOWER,
     ];
-    // Campaign battles also spend the spare gold on foot and crossbow while the grain lasts.
-    if (this.stage.campaign) starter.push(UNIT_TYPES.ARCHER, UNIT_TYPES.INFANTRY, UNIT_TYPES.INFANTRY);
-    for (const type of starter) {
-      const { goldCost, provisionsCost } = UNIT_STATS[type];
-      if (!this.unlocks.units.includes(type) || this._getRemainingGold() < goldCost) continue;
-      if (this.stage.campaign && this._getRemainingProvisions() < provisionsCost) continue;
-      this.recruited[type]++;
+    let guard = 0;
+    let placedAny = true;
+    while (placedAny && guard < 100) {
+      placedAny = false;
+      guard++;
+      for (const type of cycle) {
+        if (type === UNIT_TYPES.GENERAL && this.recruited[type] >= 1) continue;
+        if (type === UNIT_TYPES.SIEGE_RAM && this.recruited[type] >= 3) continue;
+        if (type === UNIT_TYPES.SIEGE_TOWER && this.recruited[type] >= 2) continue;
+        if (type === UNIT_TYPES.TREBUCHET && this.recruited[type] >= 2) continue;
+        if (type === UNIT_TYPES.GREAT_CROSSBOW && this.recruited[type] >= 2) continue;
+        if (type === UNIT_TYPES.ENGINEER && this.recruited[type] >= 3) continue;
+        const { goldCost, provisionsCost } = UNIT_STATS[type];
+        if (!this.unlocks.units.includes(type) || this._getRemainingGold() < goldCost) continue;
+        if (this.stage.campaign && this._getRemainingProvisions() < provisionsCost) continue;
+        this.recruited[type]++;
+        placedAny = true;
+      }
     }
   }
 
@@ -894,11 +1333,13 @@ class WarTableApp {
     this.state = nextState;
     this.selectedUnitId = null;
     this.dragging = null;
+    this.linePreviewCells = [];
 
     $('panel-logistics').classList.toggle('hidden', nextState !== GAME_STATES.LOGISTICS);
     $('panel-logistics').classList.remove('more-open');
     $('panel-deployment').classList.toggle('hidden', nextState !== GAME_STATES.DEPLOYMENT);
     $('panel-battle').classList.toggle('hidden', nextState !== GAME_STATES.BATTLE && nextState !== GAME_STATES.RESULT);
+    $('btn-jump-fight').classList.toggle('hidden', nextState !== GAME_STATES.BATTLE);
     if (nextState !== GAME_STATES.BATTLE) $('targeting-banner').classList.add('hidden');
 
     this._syncHeader();
@@ -1039,7 +1480,7 @@ class WarTableApp {
   _isValidHanDeployTile(col, row, ignoreUnitId = null) {
     if (col < 0 || col > HAN_DEPLOY_MAX_COL || row < 0 || row >= GRID_ROWS) return false;
     const terrain = this.stage.grid[row][col];
-    if (terrain === TERRAIN.RIVER || terrain === TERRAIN.WALL || terrain === TERRAIN.GATE) return false;
+    if (terrain === TERRAIN.RIVER || terrain === TERRAIN.WALL || terrain === TERRAIN.GATE || terrain === TERRAIN.MOAT) return false;
     return !this.hanDeployments.some((u) => u.id !== ignoreUnitId && u.col === col && u.row === row);
   }
 
@@ -1086,33 +1527,151 @@ class WarTableApp {
     return true;
   }
 
+  _placeGroupAt(col, row, count = 5) {
+    const offsets = [0, -1, 1, -2, 2, -3, 3];
+    let placed = 0;
+    for (const dr of offsets) {
+      if (placed >= count) break;
+      if (this._placeReserveAt(col, row + dr)) placed++;
+    }
+    if (placed < count) {
+      for (const dc of [-1, 1]) {
+        for (const dr of offsets) {
+          if (placed >= count) break;
+          if (this._placeReserveAt(col + dc, row + dr)) placed++;
+        }
+      }
+    }
+    return placed > 0;
+  }
+
+  _traceLineCells(a, b) {
+    if (!a || !b) return [];
+    const cells = [];
+    const steps = Math.max(Math.abs(b.col - a.col), Math.abs(b.row - a.row));
+    const seen = new Set();
+    for (let i = 0; i <= steps; i++) {
+      const s = steps === 0 ? 0 : i / steps;
+      const col = Math.round(a.col + (b.col - a.col) * s);
+      const row = Math.round(a.row + (b.row - a.row) * s);
+      const key = `${col},${row}`;
+      if (!seen.has(key) && this._isValidHanDeployTile(col, row)) {
+        seen.add(key);
+        cells.push({ col, row });
+      }
+    }
+    return cells;
+  }
+
+  _updateLinePreview(a, b) {
+    this.linePreviewCells = this._traceLineCells(a, b);
+  }
+
+  _commitLinePaint(a, b) {
+    const cells = this._traceLineCells(a, b);
+    this.linePreviewCells = [];
+    for (const c of cells) {
+      if (!this._placeReserveAt(c.col, c.row)) break;
+    }
+    this._updateDeploymentUI();
+  }
+
+  _saveFormation(slot) {
+    if (this.hanDeployments.length === 0) return;
+    let store = {};
+    try {
+      store = JSON.parse(localStorage.getItem(FORMATIONS_KEY)) || {};
+    } catch {
+      store = {};
+    }
+    store[slot] = this.hanDeployments.map((u) => ({ type: u.type, col: u.col, row: u.row }));
+    try {
+      localStorage.setItem(FORMATIONS_KEY, JSON.stringify(store));
+    } catch {
+      // Storage unavailable
+    }
+    this.fx.spawnCallout('deploy.preset_saved', 4.5, 2.0, PALETTE.hanAccent, { slot });
+  }
+
+  _loadFormation(slot) {
+    let store = {};
+    try {
+      store = JSON.parse(localStorage.getItem(FORMATIONS_KEY)) || {};
+    } catch {
+      store = {};
+    }
+    const saved = store[slot];
+    if (!Array.isArray(saved) || saved.length === 0) return;
+    this.hanDeployments = [];
+    this.selectedUnitId = null;
+    const reserves = this._getReserveCounts();
+    for (const item of saved) {
+      if (reserves[item.type] > 0 && this._isValidHanDeployTile(item.col, item.row)) {
+        this.hanDeployments.push(this._createHanUnit(item.type, item.col, item.row));
+        reserves[item.type]--;
+      }
+    }
+    soundEngine.playTokenPlace();
+    this._updateDeploymentUI();
+  }
+
+  _jumpToFighting() {
+    if (!this.engine) return;
+    const han = this.engine.units.filter((u) => u.alive && !u.routed && u.faction === FACTIONS.HAN);
+    const chu = this.engine.units.filter((u) => u.alive && !u.routed && u.faction === FACTIONS.CHU);
+    if (han.length === 0 || chu.length === 0) return;
+    let bestX = GRID_COLS / 2;
+    let bestY = GRID_ROWS / 2;
+    let bestDist = Infinity;
+    for (const h of han) {
+      for (const c of chu) {
+        const d = Math.hypot(h.x - c.x, h.y - c.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestX = (h.x + c.x) * 0.5;
+          bestY = (h.y + c.y) * 0.5;
+        }
+      }
+    }
+    this.board.centerOn(bestX, bestY, Math.max(this.board.zoom, 1.75));
+  }
+
   _autoDeployHan() {
     this.hanDeployments = [];
     this.selectedUnitId = null;
     const queue = [];
-    for (const type of [UNIT_TYPES.INFANTRY, UNIT_TYPES.SIEGE_RAM, UNIT_TYPES.CAVALRY, UNIT_TYPES.ARCHER]) {
+    for (const type of UNIT_ORDER) {
       for (let i = 0; i < this.recruited[type]; i++) queue.push(type);
     }
+
+    const midRow = (GRID_ROWS - 1) / 2;
+    const gateRows = this.stage.gates.length ? this.stage.gates.map((g) => g.row) : [Math.round(midRow)];
 
     for (const type of queue) {
       let best = null;
       let bestScore = -Infinity;
+      const stats = UNIT_STATS[type];
       for (let r = 0; r < GRID_ROWS; r++) {
         for (let c = 0; c <= HAN_DEPLOY_MAX_COL; c++) {
           if (!this._isValidHanDeployTile(c, r)) continue;
           const terrain = this.stage.grid[r][c];
           const dg = isDeathGroundTile(this.stage, c, r);
+          const nearGateRow = Math.min(...gateRows.map((gr) => Math.abs(r - gr)));
           let score = 0;
 
-          if (type === UNIT_TYPES.INFANTRY) {
-            score += c * 1.4 - Math.abs(r - 4) * 0.4 + (dg ? 2.6 : 0);
-          } else if (type === UNIT_TYPES.SIEGE_RAM) {
-            score += c * 1.6 - Math.abs(r - 4) * 1.1;
+          if (type === UNIT_TYPES.TREBUCHET || type === UNIT_TYPES.GREAT_CROSSBOW) {
+            score += (terrain === TERRAIN.HILL ? 4.2 : 0) + (HAN_DEPLOY_MAX_COL - c) * 1.35 - Math.abs(r - midRow) * 0.15;
           } else if (type === UNIT_TYPES.ARCHER) {
-            score += (terrain === TERRAIN.HILL ? 5.5 : 0) + (HAN_DEPLOY_MAX_COL - c) * 0.5;
-          } else if (type === UNIT_TYPES.CAVALRY) {
-            const flank = r <= 2 || r >= 6 ? 3.4 : 0;
-            score += flank + (terrain === TERRAIN.FOREST ? 1.8 : 0) + c * 0.6;
+            score += (terrain === TERRAIN.HILL ? 5.5 : 0) + (HAN_DEPLOY_MAX_COL - c) * 0.65 - Math.abs(r - midRow) * 0.12;
+          } else if (type === UNIT_TYPES.GENERAL) {
+            score += Math.max(0, 4 - Math.abs(c - Math.floor(HAN_DEPLOY_MAX_COL * 0.55))) - Math.abs(r - midRow) * 0.25;
+          } else if (stats.isMounted) {
+            const flank = r <= 2 || r >= GRID_ROWS - 3 ? 4.0 : 0;
+            score += flank + (terrain === TERRAIN.FOREST ? 1.8 : 0) + c * 0.55;
+          } else if (type === UNIT_TYPES.SIEGE_RAM || type === UNIT_TYPES.SIEGE_TOWER || type === UNIT_TYPES.ENGINEER) {
+            score += c * 1.65 - nearGateRow * 1.1;
+          } else {
+            score += c * 1.4 - nearGateRow * 0.35 + (dg ? 3.2 : 0);
           }
 
           if (score > bestScore) {
@@ -1151,12 +1710,22 @@ class WarTableApp {
 
   // Battle
 
-  _launchBattle() {
+  _issueSelectedOrder(order) {
+    if (!this.engine || this.engine.finished || this.replayMode || this.selectedBattleIds.size === 0) return;
+    if (this.engine.issueOrder([...this.selectedBattleIds], order)) {
+      soundEngine.playTokenPlace();
+      this._updateBattleUI();
+    }
+  }
+
+  _launchBattle(replayInputs = null) {
     this.fx.reset();
     this.battlePaused = false;
     this.battleSpeed = 1;
     this.activeStratagem = null;
     this.selectedUnitId = null;
+    this.selectedBattleIds.clear();
+    this.replayMode = Boolean(replayInputs);
     this.simAccumulator = 0;
     this.renderAlpha = 1;
 
@@ -1170,6 +1739,7 @@ class WarTableApp {
       besiegeDays: this.besiegeDays,
       starving,
       seed: this.seed,
+      scheduledInputs: replayInputs,
       listeners: {
         arrow: ({ fromX, fromY, toX, toY, faction }) => {
           this.fx.spawnArrow(fromX, fromY, toX, toY, faction);
@@ -1190,8 +1760,12 @@ class WarTableApp {
           this.fx.spawnInkSplatter(gate.col + 0.5, gate.row + 0.5, '#3b2416', 14);
           soundEngine.playGateBreach();
         },
-        rout: () => {
+        rout: ({ unit }) => {
+          if (unit) this.fx.spawnScar(unit.x, unit.y, 'fallen', unit.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary, 0.26);
           soundEngine.playGong();
+        },
+        death: ({ unit }) => {
+          if (unit) this.fx.spawnScar(unit.x, unit.y, 'fallen', unit.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary, 0.28);
         },
         callout: ({ key, x, y, color }) => {
           this.fx.spawnCallout(key, x, y, color);
@@ -1204,9 +1778,45 @@ class WarTableApp {
           for (const { col, row } of tiles) this.fx.spawnSmoke(col + 0.5, row + 0.5, 3, false);
           this.fx.triggerShake(9, 0.5);
         },
+        stoneLaunch: () => {
+          soundEngine.playArtilleryLaunch();
+        },
+        greatBolt: ({ fromX, fromY, toX, toY, faction }) => {
+          this.fx.spawnGreatBolt(fromX, fromY, toX, toY, faction);
+          soundEngine.playBowTwang();
+        },
+        artilleryImpact: ({ x, y, radius }) => {
+          this.fx.triggerShake(4.8, 0.28);
+          this.fx.spawnSmoke(x, y, 12, true);
+          this.fx.spawnInkSplatter(x, y, '#4a3f37', 12);
+          this.fx.spawnScar(x, y, 'crater', '#2e2620', 0.42);
+          this.fx.spawnImpactRing(x, y, radius || 1.2, PALETTE.chuAccent);
+          soundEngine.playArtilleryImpact();
+        },
+        wallCollapse: ({ col, row }) => {
+          this.fx.triggerShake(9.5, 0.48);
+          this.fx.spawnSmoke(col + 0.5, row + 0.5, 18, false);
+          this.fx.spawnInkSplatter(col + 0.5, row + 0.5, '#6b6055', 16);
+          this.fx.spawnScar(col + 0.5, row + 0.5, 'crater', '#453d36', 0.48);
+          soundEngine.playArtilleryImpact();
+        },
+        wallDefenseDrop: ({ x, y }) => {
+          this.fx.spawnSmoke(x, y, 8, true);
+          this.fx.spawnImpactRing(x, y, 0.9, '#d96b27');
+        },
+        ladderPlanted: ({ ladder }) => {
+          this.fx.spawnSmoke(ladder.col + 0.5, ladder.row + 0.5, 4, false);
+        },
+        towerDocked: ({ col, row }) => {
+          this.fx.triggerShake(4, 0.22);
+          this.fx.spawnSmoke(col + 0.5, row + 0.5, 6, false);
+        },
         battleEnd: (summary) => {
           this.lastResult = summary;
-          this._judgeCampaign(summary);
+          if (!this.replayMode) {
+            this.lastReplayInputs = summary.stratagemInputs || [];
+            this._judgeCampaign(summary);
+          }
           this.activeStratagem = null;
           this._updateBattleUI();
           this.state = GAME_STATES.RESULT;
@@ -1226,6 +1836,7 @@ class WarTableApp {
 
     soundEngine.playWarDrum(1.2);
     setTimeout(() => soundEngine.playWarDrum(1.0), 160);
+    this.show('war');
     this._setState(GAME_STATES.BATTLE);
     this.boardStage.focus({ preventScroll: true });
   }
@@ -1244,7 +1855,7 @@ class WarTableApp {
   }
 
   _onStratagemClick(id) {
-    if (!this.engine || this.engine.finished || !this.engine.stratagems.canUse(id)) return;
+    if (!this.engine || this.engine.finished || this.replayMode || !this.engine.stratagems.canUse(id, this.engine)) return;
     const def = STRATAGEMS[id];
     if (!def) return;
 
@@ -1259,13 +1870,28 @@ class WarTableApp {
 
   _updateBattleUI() {
     if (!this.engine) return;
+    for (const id of [...this.selectedBattleIds]) {
+      const u = this.engine.units.find((unit) => unit.id === id);
+      if (!u || !u.alive || u.routed) this.selectedBattleIds.delete(id);
+    }
+    const selN = this.selectedBattleIds.size;
+    $('replay-pill').classList.toggle('hidden', !this.replayMode);
+    $('order-bar').classList.toggle('hidden', this.replayMode);
+    $('momentum-box').classList.toggle('hidden', this.replayMode);
+    $('order-sel-count').textContent = selN > 0 ? t('battle.selected_count', { n: selN }) : '';
+    const hasSel = selN > 0 && !this.engine.finished;
+    $('btn-order-advance').disabled = !hasSel;
+    $('btn-order-hold').disabled = !hasSel;
+    $('btn-order-retreat').disabled = !hasSel;
+    $('btn-order-clear').disabled = !hasSel;
+
     this.battleHud.sync({
       engine: this.engine,
       battlePaused: this.battlePaused,
       battleSpeed: this.battleSpeed,
       activeStratagem: this.activeStratagem,
     });
-    const dam = this.engine.sluice?.mode === 'PLAYER_DAM';
+    const dam = !this.replayMode && this.engine.sluice?.mode === 'PLAYER_DAM';
     $('btn-dam').classList.toggle('hidden', !dam);
     if (dam) {
       $('btn-dam').disabled = !this.engine.damReady;
@@ -1294,6 +1920,7 @@ class WarTableApp {
     if (summary.victoryReason === 'TIMEOUT') reasonKey = 'result.timeout_reason';
     $('result-reason').textContent = t(reasonKey);
     this._renderCampaignResult(isWin);
+    $('btn-watch-replay').classList.toggle('hidden', !this.lastReplayInputs);
     $('result-rank').textContent = t(this._computeRankKey(summary));
 
     const doc = DOCTRINES[summary.doctrineId] || this.doctrine;
@@ -1387,12 +2014,29 @@ class WarTableApp {
       }
       this.renderAlpha = this.engine.finished ? 1 : this.simAccumulator / SIM_FIXED_DT;
       this.fx.update(simDelta);
+      if (this.engine.stratagems.fireZones?.length) {
+        for (const fz of this.engine.stratagems.fireZones) {
+          if (Math.random() < 0.35) this.fx.spawnSmoke(fz.x + (Math.random() - 0.5) * 1.4, fz.y + (Math.random() - 0.5) * 1.4, 2, true);
+        }
+      }
+      const activeClash = this.engine.units.some((u) => u.alive && u.hitFlash > 0);
+      if (activeClash) soundEngine.tickBattlePulse(rawDt, 0.8);
       this._updateBattleUI();
     } else if (onTable && !this.battlePaused) {
       this.fx.update(rawDt);
     }
 
-    if (this.screen === 'war') this.board.frame(this.time, this.fx.getShakeOffset(), (g, proj, density) => this._paintBoard(g, proj, density));
+    if (this.screen === 'war') {
+      this.board.frame(this.time, this.fx.getShakeOffset(), (g, proj, density) => this._paintBoard(g, proj, density));
+      const minimap = $('battle-minimap');
+      const showMap = Boolean(this.stage && (this.state === GAME_STATES.BATTLE || this.board.zoom > 1.05));
+      minimap.classList.toggle('hidden', !showMap);
+      if (showMap) {
+        const units = this.state === GAME_STATES.BATTLE && this.engine ? this.engine.units : this.hanDeployments;
+        const stage = this.state === GAME_STATES.BATTLE && this.engine ? this.engine.stage : this.stage;
+        drawMinimap(minimap.getContext('2d'), stage, units, this.board.getViewportGridBounds(), minimap.width, minimap.height);
+      }
+    }
     this._pollGamepad(ts);
     requestAnimationFrame((next) => this._loop(next));
   }
@@ -1402,7 +2046,8 @@ class WarTableApp {
     const stage = fighting && this.engine ? this.engine.stage : this.stage;
     drawMechanics(g, stage, fighting ? this.engine : null, proj, this.time);
     drawGates(g, stage.gates, proj, density);
-    drawFlag(g, stage, proj, this.time);
+    if (fighting && this.engine) drawSiegeObjects(g, this.engine, proj, this.time, this.renderAlpha);
+    drawFlag(g, stage, proj, this.time, fighting && this.engine ? { ratio: this.engine.flagCaptureProgress / CAPTURE.SECONDS, state: this.engine.captureState } : null);
 
     if (this.state === GAME_STATES.DEPLOYMENT) {
       const reserves = this._getReserveCounts();
@@ -1414,6 +2059,9 @@ class WarTableApp {
           }
         }
         drawDeployZone(g, proj, cells, this.time);
+      }
+      for (const lc of this.linePreviewCells) {
+        drawCellMark(g, proj, lc.col, lc.row, HAN, { fill: 0.25 });
       }
       const selected = this.hanDeployments.find((u) => u.id === this.selectedUnitId);
       if (selected) drawCellMark(g, proj, selected.col, selected.row, GOLD, { fill: 0.22 });
@@ -1434,9 +2082,15 @@ class WarTableApp {
       const target = this.hover || this.peek || (this.keyboardCursor ? this.cursor : null);
       const def = this.activeStratagem ? STRATAGEMS[this.activeStratagem] : null;
       if (def?.radius && target) drawTargetArea(g, proj, target.col + 0.5, target.row + 0.5, def.radius, CHU);
+      this.fx.renderGround(g, proj);
       renderStratagemEffects(g, this.engine.stratagems, proj, this.time, alpha);
       drawNight(g, stage, this.engine.units, proj);
-      renderUnits(g, this.engine.units, proj, this.time, { scouted: true, alpha, density });
+      renderUnits(g, this.engine.units, proj, this.time, {
+        scouted: true,
+        alpha,
+        density,
+        selectedIds: this.selectedBattleIds,
+      });
     } else {
       const enemies = this.chuPlan.placements.map((p, i) => ({
         ...p,
