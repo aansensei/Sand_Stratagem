@@ -35,19 +35,22 @@ export function composeEnemyArmy(enemyBudget, doctrine, rng) {
   let totalWeight = 0;
 
   const fallbackWeights = {
-    [UNIT_TYPES.INFANTRY]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.40,
-    [UNIT_TYPES.SPEARMEN]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.28,
-    [UNIT_TYPES.HEAVY_SHIELD]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.26,
-    [UNIT_TYPES.SHOCK_SWORDS]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.14,
+    [UNIT_TYPES.INFANTRY]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.22,
+    [UNIT_TYPES.SPEARMEN]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.42,
+    [UNIT_TYPES.HEAVY_SHIELD]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.28,
+    [UNIT_TYPES.SHOCK_SWORDS]: (baseWeights[UNIT_TYPES.INFANTRY] || 0.45) * 0.40,
     [UNIT_TYPES.ARCHER]: (baseWeights[UNIT_TYPES.ARCHER] || 0.3) * 0.85,
-    [UNIT_TYPES.CAVALRY]: (baseWeights[UNIT_TYPES.CAVALRY] || 0.25) * 0.72,
-    [UNIT_TYPES.HORSE_ARCHER]: (baseWeights[UNIT_TYPES.CAVALRY] || 0.25) * 0.28,
+    [UNIT_TYPES.CAVALRY]: (baseWeights[UNIT_TYPES.CAVALRY] || 0.25) * 0.64,
+    [UNIT_TYPES.HORSE_ARCHER]: (baseWeights[UNIT_TYPES.CAVALRY] || 0.25) * 0.36,
     [UNIT_TYPES.GREAT_CROSSBOW]: 0.08,
     [UNIT_TYPES.GENERAL]: enemyBudget >= 1400 ? 0.05 : 0,
   };
 
+  const hasExplicitExpanded = UNIT_TYPES.SPEARMEN in baseWeights || UNIT_TYPES.SHOCK_SWORDS in baseWeights;
   for (const type of pool) {
-    const base = baseWeights[type] ?? fallbackWeights[type] ?? 0.08;
+    const base = (useExpanded && !hasExplicitExpanded)
+      ? (fallbackWeights[type] ?? baseWeights[type] ?? 0.08)
+      : (baseWeights[type] ?? fallbackWeights[type] ?? 0.08);
     const factor = 1 + rng.range(-0.15, 0.15);
     variedWeights[type] = base > 0 ? Math.max(0.03, base * factor) : 0;
     totalWeight += variedWeights[type];

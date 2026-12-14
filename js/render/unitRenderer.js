@@ -2,6 +2,7 @@
 // (alpha in [0, 1]); simulation state is read and never mutated.
 
 import { FACTIONS, UNIT_TYPES } from '../core/constants.js';
+import { t } from '../core/i18n.js';
 import { CHU, GOLD, HAN, INK, OCHRE, PAPER } from './ink.js';
 import { hiddenBlot, makeSprite, pennant, squad } from './figures.js';
 
@@ -116,6 +117,16 @@ export function renderUnits(g, units, proj, time, options = {}) {
       g.ellipse(px, py + c * 0.28, c * 0.5, c * 0.17, 0, 0, Math.PI * 2);
       g.stroke();
     }
+    if (!isPrepPhase && u.wavering && !u.routed) {
+      g.save();
+      g.strokeStyle = `rgba(224, 179, 65, ${0.55 + Math.sin(time * 12 + px) * 0.35})`;
+      g.lineWidth = Math.max(2, c * 0.055);
+      g.setLineDash([c * 0.1, c * 0.08]);
+      g.beginPath();
+      g.ellipse(px, py + c * 0.28, c * 0.52, c * 0.19, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
     if (u.ambushBuffTimer > 0) {
       g.save();
       g.strokeStyle = `rgb(${HAN})`;
@@ -127,12 +138,38 @@ export function renderUnits(g, units, proj, time, options = {}) {
       g.stroke();
       g.restore();
     }
-    if (!isPrepPhase && u.type === UNIT_TYPES.GENERAL && !u.routed) {
+    if (!isPrepPhase && (u.type === UNIT_TYPES.GENERAL || u.isCommander) && !u.routed) {
       g.save();
-      g.strokeStyle = `rgba(${GOLD},${0.35 + Math.sin(time * 3) * 0.1})`;
-      g.lineWidth = Math.max(1.6, c * 0.04);
+      g.strokeStyle = `rgba(${GOLD},${0.45 + Math.sin(time * 3) * 0.15})`;
+      g.lineWidth = Math.max(1.8, c * 0.045);
       g.beginPath();
       g.ellipse(px, py + c * 0.28, c * 0.65, c * 0.26, 0, 0, Math.PI * 2);
+      g.stroke();
+      if (u.isCommander) {
+        const cy = py - c * 0.68;
+        g.fillStyle = `rgb(${GOLD})`;
+        g.strokeStyle = `rgb(${INK})`;
+        g.lineWidth = Math.max(1.2, c * 0.03);
+        g.beginPath();
+        g.moveTo(px - c * 0.16, cy + c * 0.08);
+        g.lineTo(px - c * 0.18, cy - c * 0.08);
+        g.lineTo(px - c * 0.06, cy);
+        g.lineTo(px, cy - c * 0.14);
+        g.lineTo(px + c * 0.06, cy);
+        g.lineTo(px + c * 0.18, cy - c * 0.08);
+        g.lineTo(px + c * 0.16, cy + c * 0.08);
+        g.closePath();
+        g.fill();
+        g.stroke();
+      }
+      g.restore();
+    }
+    if (!isPrepPhase && u.isSiegeTrain) {
+      g.save();
+      g.strokeStyle = `rgb(${HAN})`;
+      g.lineWidth = Math.max(2.2, c * 0.06);
+      g.beginPath();
+      g.ellipse(px, py + c * 0.28, c * 0.6, c * 0.23, 0, 0, Math.PI * 2);
       g.stroke();
       g.restore();
     }
@@ -161,7 +198,93 @@ export function renderUnits(g, units, proj, time, options = {}) {
       const width = c * 0.7;
       const thickness = Math.max(2.4, c * 0.06);
       bar(g, px, py + c * 0.42, width, clamp01(u.hp / u.maxHp), isHan ? HAN : CHU, thickness);
-      if (u.maxMorale) bar(g, px, py + c * 0.42 + thickness + 3, width, clamp01(u.morale / u.maxMorale), GOLD, Math.max(1.6, thickness * 0.6));
+      if (u.maxMorale) {
+        const moraleColor = u.wavering ? '217,107,39' : GOLD;
+        bar(g, px, py + c * 0.42 + thickness + 3, width, clamp01(u.morale / u.maxMorale), moraleColor, Math.max(1.6, thickness * 0.6));
+      }
+    }
+
+    if (!isPrepPhase && u.routed) {
+      // Rout icon (broken white pennant) + compact reason label
+      const by = py - c * 0.62;
+      g.save();
+      g.strokeStyle = `rgb(${INK})`;
+      g.lineWidth = Math.max(1.6, c * 0.04);
+      g.beginPath();
+      g.moveTo(px - c * 0.08, by + c * 0.18);
+      g.lineTo(px - c * 0.08, by - c * 0.16);
+      g.stroke();
+      g.fillStyle = '#f5efe2';
+      g.strokeStyle = '#d9483b';
+      g.lineWidth = Math.max(1.4, c * 0.035);
+      g.beginPath();
+      g.moveTo(px - c * 0.07, by - c * 0.15);
+      g.lineTo(px + c * 0.18, by - c * 0.06);
+      g.lineTo(px + c * 0.04, by + c * 0.01);
+      g.lineTo(px + c * 0.14, by + c * 0.08);
+      g.lineTo(px - c * 0.07, by + c * 0.08);
+      g.closePath();
+      g.fill();
+      g.stroke();
+
+      const reasonKey = `rout.reason.${u.routReason || 'losses'}`;
+      const label = t(reasonKey);
+      const fs = Math.max(9, Math.round(c * 0.23));
+      g.font = `700 ${fs}px "Be Vietnam Pro", sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'bottom';
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(20, 15, 12, 0.88)';
+      g.strokeText(label, px, by - c * 0.2);
+      g.fillStyle = '#f7c6be';
+      g.fillText(label, px, by - c * 0.2);
+      g.restore();
+    } else if (!isPrepPhase && u.wavering) {
+      // Wavering tremble badge above unit
+      const jx = Math.sin(time * 24 + px) * c * 0.035;
+      const by = py - c * 0.62;
+      g.save();
+      g.fillStyle = '#e0b341';
+      g.strokeStyle = `rgb(${INK})`;
+      g.lineWidth = Math.max(1.4, c * 0.035);
+      g.beginPath();
+      g.moveTo(px + jx, by - c * 0.16);
+      g.lineTo(px + jx + c * 0.13, by + c * 0.1);
+      g.lineTo(px + jx - c * 0.13, by + c * 0.1);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = `rgb(${INK})`;
+      g.font = `800 ${Math.max(9, Math.round(c * 0.22))}px sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('!', px + jx, by + c * 0.01);
+      g.restore();
+    } else if (!isPrepPhase && u.withdrawal) {
+      // Orderly planned withdrawal chevron badge (distinct from rout)
+      const by = py - c * 0.6;
+      g.save();
+      g.fillStyle = isHan ? `rgb(${HAN})` : `rgb(${GOLD})`;
+      g.strokeStyle = `rgb(${INK})`;
+      g.lineWidth = Math.max(1.4, c * 0.035);
+      g.beginPath();
+      g.arc(px, by, c * 0.14, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.strokeStyle = '#f5efe2';
+      g.lineWidth = Math.max(1.6, c * 0.04);
+      g.beginPath();
+      if (isHan) {
+        g.moveTo(px + c * 0.04, by - c * 0.06);
+        g.lineTo(px - c * 0.05, by);
+        g.lineTo(px + c * 0.04, by + c * 0.06);
+      } else {
+        g.moveTo(px - c * 0.04, by - c * 0.06);
+        g.lineTo(px + c * 0.05, by);
+        g.lineTo(px - c * 0.04, by + c * 0.06);
+      }
+      g.stroke();
+      g.restore();
     }
   }
 }

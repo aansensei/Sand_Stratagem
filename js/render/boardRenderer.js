@@ -510,32 +510,51 @@ export function drawSiegeObjects(g, engine, proj, time, alpha = 1) {
     g.restore();
   }
 
-  // Defender active sortie and retreat tactical vectors
+  // Defender active sortie and planned withdrawal arrows
   for (const u of engine.units) {
-    if (!u.alive || u.routed || !u._sortieState || u._sortieState === 'IDLE') continue;
+    if (!u.alive || u.routed) continue;
     let tx = null;
     let ty = null;
-    if (u._sortieState === 'ATTACKING' && u._sortieTargetId) {
+    let isWithdrawal = false;
+    if (u.withdrawal) {
+      tx = u.withdrawal.x;
+      ty = u.withdrawal.y;
+      isWithdrawal = true;
+    } else if (u._sortieState === 'ATTACKING' && u._sortieTargetId) {
       const tgt = engine.units.find((e) => e.id === u._sortieTargetId && e.alive);
       if (tgt) {
         tx = tgt.x;
         ty = tgt.y;
       }
-    } else if (u._sortieState === 'RETREATING' && u._retreatTarget) {
-      tx = u._retreatTarget.x;
-      ty = u._retreatTarget.y;
     }
     if (tx == null) continue;
     const [sx, sy] = proj.point(u.x, u.y);
     const [ex, ey] = proj.point(tx, ty);
+    const distPx = Math.hypot(ex - sx, ey - sy);
+    if (distPx < 4) continue;
     g.save();
-    g.strokeStyle = u._sortieState === 'RETREATING' ? `rgba(${GOLD},0.72)` : `rgba(${CHU},0.55)`;
-    g.lineWidth = Math.max(1.5, c * 0.045);
-    g.setLineDash([c * 0.16, c * 0.12]);
+    const color = isWithdrawal
+      ? u.faction === FACTIONS.HAN ? `rgba(${HAN},0.85)` : `rgba(${GOLD},0.9)`
+      : `rgba(${CHU},0.55)`;
+    g.strokeStyle = color;
+    g.fillStyle = color;
+    g.lineWidth = Math.max(isWithdrawal ? 2.1 : 1.5, c * (isWithdrawal ? 0.055 : 0.045));
+    g.setLineDash([c * 0.16, c * 0.1]);
     g.beginPath();
     g.moveTo(sx, sy);
     g.lineTo(ex, ey);
     g.stroke();
+    if (isWithdrawal) {
+      g.setLineDash([]);
+      const ang = Math.atan2(ey - sy, ex - sx);
+      const head = Math.max(6, c * 0.22);
+      g.beginPath();
+      g.moveTo(ex, ey);
+      g.lineTo(ex - head * Math.cos(ang - 0.45), ey - head * Math.sin(ang - 0.45));
+      g.lineTo(ex - head * Math.cos(ang + 0.45), ey - head * Math.sin(ang + 0.45));
+      g.closePath();
+      g.fill();
+    }
     g.restore();
   }
 
@@ -616,32 +635,138 @@ export function drawGates(g, gates, proj, density) {
   }
 }
 
-export function drawFlag(g, stage, proj, time, capture = null) {
+function drawStrongpointCircle(g, proj, gx, gy, radiusTiles, ratio, state, baseColor = CHU) {
   const { c } = proj;
-  const [fx, fy] = proj.center(stage.flagPos.col, stage.flagPos.row);
-
-  // The strongpoint circle, with an arc that fills as the attackers take it.
-  const radius = c * CAPTURE.RADIUS;
-  const contested = capture?.state === 'CONTESTED';
+  const [fx, fy] = proj.point(gx, gy);
+  const radius = c * radiusTiles;
+  const contested = state === 'CONTESTED';
   g.save();
   g.beginPath();
   g.arc(fx, fy, radius, 0, Math.PI * 2);
-  g.fillStyle = `rgba(${capture?.state === 'TAKING' ? HAN : CHU},0.1)`;
+  g.fillStyle = `rgba(${state === 'TAKING' ? HAN : baseColor},0.11)`;
   g.fill();
   g.setLineDash([c * 0.22, c * 0.16]);
   g.lineWidth = Math.max(1.5, c * 0.045);
-  g.strokeStyle = contested ? `rgb(${GOLD})` : `rgba(${CHU},0.65)`;
+  g.strokeStyle = contested ? `rgb(${GOLD})` : `rgba(${baseColor},0.72)`;
   g.stroke();
   g.setLineDash([]);
-  if (capture && capture.ratio > 0) {
+  if (ratio > 0) {
     g.beginPath();
-    g.arc(fx, fy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, capture.ratio));
+    g.arc(fx, fy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, ratio));
     g.lineWidth = Math.max(4, c * 0.14);
     g.lineCap = 'round';
     g.strokeStyle = `rgb(${contested ? GOLD : HAN})`;
     g.stroke();
+
+    // Horizontal progress bar beneath the strongpoint center
+    const bw = c * 1.1;
+    const bh = Math.max(3, c * 0.09);
+    const bx = fx - bw / 2;
+    const by = fy + c * 0.45;
+    g.fillStyle = `rgba(${INK},0.72)`;
+    g.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+    g.fillStyle = `rgb(${contested ? GOLD : HAN})`;
+    g.fillRect(bx, by, bw * Math.min(1, ratio), bh);
   }
   g.restore();
+}
+
+export function drawObjectives(g, stage, engine, proj, time) {
+  const { c } = proj;
+  const obj = engine?.objective || stage.campaign?.objective || { type: 'TAKE_TENT' };
+
+  // Primary HOLD_POINT circle (if not TAKE_TENT)
+  const hold = obj.holdPoint || (obj.type === 'HOLD_POINT' && obj.point ? { ...obj.point, x: obj.point.col + 0.5, y: obj.point.row + 0.5, progress: 0, state: 'IDLE' } : null);
+  if (hold) {
+    const ratio = (hold.progress || 0) / Math.max(1, hold.seconds || 16);
+    drawStrongpointCircle(g, proj, hold.x, hold.y, hold.radius || 1.75, ratio, hold.state || 'IDLE', GOLD);
+  }
+
+  // Primary ESCORT_TRAIN breakthrough zone
+  const tp = obj.targetPos;
+  if (obj.type === 'ESCORT_TRAIN' && tp) {
+    const [tx, ty] = proj.point(tp.col + 0.5, tp.row + 0.5);
+    const r = (tp.radius || 1.8) * c;
+    g.save();
+    g.strokeStyle = `rgba(${HAN},${0.65 + Math.sin(time * 4) * 0.2})`;
+    g.fillStyle = `rgba(${HAN},0.1)`;
+    g.lineWidth = Math.max(2, c * 0.06);
+    g.setLineDash([c * 0.2, c * 0.12]);
+    g.beginPath();
+    g.arc(tx, ty, r, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.restore();
+  }
+
+  // Primary BURN_GRANARIES targets
+  const granaries = engine?.granaries || obj.granaries || [];
+  for (const gr of granaries) {
+    const [gx, gy] = proj.center(gr.col, gr.row);
+    g.save();
+    if (gr.burned) {
+      g.fillStyle = `rgba(${INK},0.35)`;
+      g.beginPath();
+      g.ellipse(gx, gy, c * 0.42, c * 0.28, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      g.fillStyle = '#c89b54';
+      g.strokeStyle = `rgb(${INK})`;
+      g.lineWidth = Math.max(1.8, c * 0.05);
+      g.fillRect(gx - c * 0.34, gy - c * 0.2, c * 0.68, c * 0.46);
+      g.strokeRect(gx - c * 0.34, gy - c * 0.2, c * 0.68, c * 0.46);
+      // Roof
+      g.fillStyle = '#7e3022';
+      g.beginPath();
+      g.moveTo(gx - c * 0.42, gy - c * 0.18);
+      g.lineTo(gx, gy - c * 0.48);
+      g.lineTo(gx + c * 0.42, gy - c * 0.18);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      const maxHp = gr.maxHp || gr.hp || 160;
+      const ratio = Math.max(0, Math.min(1, (gr.hp ?? maxHp) / maxHp));
+      const bw = c * 0.72;
+      g.fillStyle = `rgba(${INK},0.75)`;
+      g.fillRect(gx - bw / 2, gy + c * 0.32, bw, Math.max(3, c * 0.08));
+      g.fillStyle = '#d96b27';
+      g.fillRect(gx - bw / 2, gy + c * 0.32, bw * ratio, Math.max(3, c * 0.08));
+    }
+    g.restore();
+  }
+
+  // Secondary strongpoints (Gatehouse & Signal Tower)
+  if (engine?.secondaryPoints) {
+    for (const sp of engine.secondaryPoints) {
+      if (sp.done) continue;
+      const ratio = sp.progress / Math.max(1, sp.seconds);
+      drawStrongpointCircle(g, proj, sp.x, sp.y, sp.radius, ratio, sp.state, OCHRE);
+      if (sp.kind === 'SIGNAL_TOWER') {
+        const [sx, sy] = proj.point(sp.x, sp.y);
+        g.save();
+        g.fillStyle = `rgb(${INK})`;
+        g.strokeStyle = `rgb(${GOLD})`;
+        g.lineWidth = Math.max(1.4, c * 0.04);
+        g.beginPath();
+        g.moveTo(sx, sy - c * 0.35);
+        g.lineTo(sx + c * 0.18, sy + c * 0.15);
+        g.lineTo(sx - c * 0.18, sy + c * 0.15);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
+      }
+    }
+  }
+}
+
+export function drawFlag(g, stage, proj, time, capture = null, activeTent = true) {
+  const { c } = proj;
+  const [fx, fy] = proj.center(stage.flagPos.col, stage.flagPos.row);
+
+  if (activeTent) {
+    drawStrongpointCircle(g, proj, stage.flagPos.col + 0.5, stage.flagPos.row + 0.5, CAPTURE.RADIUS, capture?.ratio || 0, capture?.state || 'IDLE', CHU);
+  }
   const x = fx + c * 0.3;
   const base = fy + c * 0.34;
   const height = c * 1.2;

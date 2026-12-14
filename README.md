@@ -45,7 +45,7 @@ Tested on Node 24 covering determinism, height and wall collision invariants, 12
 | Command Han squads in battle | Tap friendly unit then order or tile | Click squad group, then click tile, enemy, or order button (`0.5x` to `4x` or Space pause) |
 | Zoom and pan war table | Pinch and drag | Wheel, `+` and `=`, `0` to fit |
 
-**Winning.** Break the whole garrison, or take the command tent: hold the circle around it while no defender stands inside until the bar fills. More squads fill it faster. A siege lasts up to five minutes, and the fortress wins when the time runs out or when neither side strikes for forty seconds.
+**Winning.** Every battle names one objective before deployment: take the command tent, kill the commander, burn the granaries, hold a point, escort the siege train or survive until relief. Its progress and the time left stay on screen. A battle lasts at most ten minutes.
 
 ## Architecture
 

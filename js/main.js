@@ -9,12 +9,15 @@ import {
   GRID_COLS,
   GRID_ROWS,
   HAN_DEPLOY_MAX_COL,
+  MAX_BATTLE_TICKS,
   PALETTE,
   SIEGE_CONSTANTS,
   SIM_FIXED_DT,
+  SIM_TICK_RATE,
   STRATAGEMS,
   TERRAIN,
   TERRAIN_CONFIG,
+  UNIT_COUNTERS,
   UNIT_ORDER,
   UNIT_STATS,
   UNIT_TYPES,
@@ -42,6 +45,7 @@ import {
   drawFlag,
   drawGates,
   drawMinimap,
+  drawObjectives,
   drawSiegeObjects,
   drawTargetArea,
   paintTerrain,
@@ -56,7 +60,7 @@ import { iconSvg } from './render/icons.js';
 import { BattleHud } from './ui/battleHud.js';
 import { BoardView } from './ui/boardView.js';
 
-const MAX_SIM_STEPS_PER_FRAME = 6;
+const MAX_SIM_STEPS_PER_FRAME = 12;
 const RESULT_DELAY_MS = 1100;
 const PEEK_MS = 2400;
 const SETTINGS_KEY = 'sand_stratagem_settings';
@@ -170,6 +174,7 @@ class WarTableApp {
 
     this.board = new BoardView(this.boardStage, $('war-canvas'), {
       onTap: (cell) => this._tapCell(cell),
+      onPeek: (cell) => { if (cell) this._peekAt(cell); },
       onSecondary: (cell) => this._secondaryCell(cell),
       onGrab: (cell) => this._grabUnit(cell),
       onDrag: (at) => this._dragUnit(at),
@@ -287,6 +292,7 @@ class WarTableApp {
     this.lastResult = null;
     this.state = GAME_STATES.MENU;
     this.returnToPause = false;
+    this._hideBanner();
     this.show(screen);
   }
 
@@ -856,6 +862,12 @@ class WarTableApp {
 
     for (const type of UNIT_ORDER) {
       const portrait = unitPortrait(type);
+      const counters = UNIT_COUNTERS[type] || { beats: [], fears: [] };
+      const counterMarkup = `
+        <div class="unit-counters">
+          <span class="counter-pair beats" data-counter-kind="beats">▲${counters.beats.slice(0, 2).map((id) => iconSvg(id, 12)).join('')}</span>
+          <span class="counter-pair fears" data-counter-kind="fears">▼${counters.fears.slice(0, 2).map((id) => iconSvg(id, 12)).join('')}</span>
+        </div>`;
       const row = document.createElement('div');
       row.className = 'unit-row';
       row.innerHTML = `
@@ -864,6 +876,7 @@ class WarTableApp {
           <div class="unit-name"></div>
           <div class="unit-cost"></div>
           <div class="unit-role"></div>
+          ${counterMarkup}
         </div>
         <div class="stepper">
           <button class="step-btn step-minus">−</button>
@@ -875,6 +888,8 @@ class WarTableApp {
         name: row.querySelector('.unit-name'),
         cost: row.querySelector('.unit-cost'),
         role: row.querySelector('.unit-role'),
+        beatsBadge: row.querySelector('[data-counter-kind="beats"]'),
+        fearsBadge: row.querySelector('[data-counter-kind="fears"]'),
         count: row.querySelector('.step-count'),
         minus: row.querySelector('.step-minus'),
         plus: row.querySelector('.step-plus'),
@@ -896,14 +911,20 @@ class WarTableApp {
 
       const chip = document.createElement('button');
       chip.className = 'reserve-item';
-      chip.innerHTML = `<img class="unit-portrait" src="${portrait}" alt=""><span class="unit-name"></span><strong></strong>`;
+      chip.innerHTML = `<img class="unit-portrait" src="${portrait}" alt=""><span class="unit-name"></span>${counterMarkup}<strong></strong>`;
       chip.addEventListener('click', () => {
         this.selectedReserveType = type;
         this.selectedUnitId = null;
         this._updateDeploymentUI();
       });
       $('reserve-tray').appendChild(chip);
-      this.reserveChips[type] = { button: chip, name: chip.querySelector('.unit-name'), count: chip.querySelector('strong') };
+      this.reserveChips[type] = {
+        button: chip,
+        name: chip.querySelector('.unit-name'),
+        beatsBadge: chip.querySelector('[data-counter-kind="beats"]'),
+        fearsBadge: chip.querySelector('[data-counter-kind="fears"]'),
+        count: chip.querySelector('strong'),
+      };
     }
   }
 
@@ -914,6 +935,15 @@ class WarTableApp {
       this.recruitRows[type].role.textContent = t(s.roleKey);
       this.recruitRows[type].cost.textContent = `${s.goldCost} ${t('logistics.gold_short')} · ${s.provisionsCost} ${t('logistics.prov_short')}`;
       this.reserveChips[type].name.textContent = t(s.nameKey);
+
+      const cInfo = UNIT_COUNTERS[type] || { beats: [], fears: [] };
+      const labelFor = (id) => (UNIT_STATS[id] ? t(UNIT_STATS[id].nameKey) : t(`counter.target.${id}`));
+      const beatsTip = `${t('counter.beats')}: ${cInfo.beats.map(labelFor).join(', ')}`;
+      const fearsTip = `${t('counter.fears')}: ${cInfo.fears.map(labelFor).join(', ')}`;
+      this.recruitRows[type].beatsBadge.title = beatsTip;
+      this.recruitRows[type].fearsBadge.title = fearsTip;
+      this.reserveChips[type].beatsBadge.title = beatsTip;
+      this.reserveChips[type].fearsBadge.title = fearsTip;
     }
     document.querySelectorAll('[data-i18n-title]').forEach((el) => {
       const label = t(el.dataset.i18nTitle);
@@ -934,6 +964,8 @@ class WarTableApp {
     if (this.state === GAME_STATES.DEPLOYMENT) this._updateDeploymentUI();
     if (this.state === GAME_STATES.BATTLE) this._updateBattleUI();
     if (this.screen === 'result' && this.lastResult) this._renderResult(this.lastResult);
+    if (this._bannerKey) $('battle-banner').textContent = t(this._bannerKey);
+    this._syncObjectiveBar();
     this._updateInspector();
   }
 
@@ -1340,9 +1372,13 @@ class WarTableApp {
     $('panel-deployment').classList.toggle('hidden', nextState !== GAME_STATES.DEPLOYMENT);
     $('panel-battle').classList.toggle('hidden', nextState !== GAME_STATES.BATTLE && nextState !== GAME_STATES.RESULT);
     $('btn-jump-fight').classList.toggle('hidden', nextState !== GAME_STATES.BATTLE);
-    if (nextState !== GAME_STATES.BATTLE) $('targeting-banner').classList.add('hidden');
+    if (nextState !== GAME_STATES.BATTLE) {
+      $('targeting-banner').classList.add('hidden');
+      this._hideBanner();
+    }
 
     this._syncHeader();
+    this._syncObjectiveBar();
     if (nextState === GAME_STATES.LOGISTICS) this._updateLogisticsUI();
     if (nextState === GAME_STATES.DEPLOYMENT) this._updateDeploymentUI();
     if (nextState === GAME_STATES.BATTLE) this._updateBattleUI();
@@ -1417,7 +1453,7 @@ class WarTableApp {
 
     $('siege-block').classList.toggle('hidden', !this.unlocks.besiege);
     $('btn-scout').classList.toggle('hidden', !this.unlocks.scouts);
-    $('scout-intel-text').textContent = t(this.chuPlan.scoutHintKey);
+    $('scout-intel-text').textContent = this._formatScoutReport();
     const scoutBtn = $('btn-scout');
     scoutBtn.textContent = this.scouted
       ? t('logistics.scout_done')
@@ -1685,9 +1721,34 @@ class WarTableApp {
     this._updateDeploymentUI();
   }
 
+  _formatScoutReport() {
+    if (!this.chuPlan) return '';
+    const base = t(this.chuPlan.scoutHintKey);
+    const pool = this.scouted
+      ? this.chuPlan.placements
+      : this.chuPlan.placements.filter((p) => !p.concealedInPrep);
+    const list = pool.length > 0 ? pool : this.chuPlan.placements;
+    const counts = new Map();
+    for (const p of list) counts.set(p.type, (counts.get(p.type) || 0) + 1);
+    const topTypes = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([type]) => type);
+    if (topTypes.length === 0) return base;
+    const counterSet = new Set();
+    for (const et of topTypes) {
+      for (const ct of UNIT_COUNTERS[et]?.fears || []) {
+        if (UNIT_STATS[ct]) counterSet.add(ct);
+      }
+    }
+    const seen = topTypes.map((type) => t(UNIT_STATS[type].nameKey)).join(', ');
+    const counters = [...counterSet].slice(0, 3).map((type) => t(UNIT_STATS[type].nameKey)).join(', ');
+    return `${base} ${t('deploy.scout_counters', { seen, counters })}`;
+  }
+
   _updateDeploymentUI() {
     if (!this.stage) return;
-    $('deploy-scout-text').textContent = t(this.chuPlan.scoutHintKey);
+    $('deploy-scout-text').textContent = this._formatScoutReport();
 
     const reserves = this._getReserveCounts();
     let totalLeft = 0;
@@ -1745,9 +1806,10 @@ class WarTableApp {
           this.fx.spawnArrow(fromX, fromY, toX, toY, faction);
           soundEngine.playBowTwang();
         },
-        hit: ({ defender, isRanged }) => {
+        hit: ({ defender, isRanged, isCounter }) => {
           const color = defender.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary;
           this.fx.spawnInkSplatter(defender.x, defender.y, color, isRanged ? 5 : 8);
+          if (isCounter) this.fx.spawnCounterMark(defender.x, defender.y);
           if (!isRanged) soundEngine.playClash();
         },
         gateHit: ({ gate }) => {
@@ -1769,6 +1831,13 @@ class WarTableApp {
         },
         callout: ({ key, x, y, color }) => {
           this.fx.spawnCallout(key, x, y, color);
+        },
+        banner: ({ key, faction, kind }) => {
+          this._showBanner(key, faction);
+          if (kind === 'RESERVE') soundEngine.playHorn();
+        },
+        phaseChange: ({ phase }) => {
+          soundEngine.playPhaseTransition(phase);
         },
         stratagem: ({ id, x, y }) => {
           if (id === 'DECOY') this.fx.spawnSmoke(x, y, 14, false);
@@ -1897,6 +1966,37 @@ class WarTableApp {
       $('btn-dam').disabled = !this.engine.damReady;
       $('btn-dam').textContent = t(this.engine.sluice.released ? 'battle.sluice_done' : 'battle.sluice_btn');
     }
+    this._syncObjectiveBar();
+  }
+
+  _syncObjectiveBar() {
+    const bar = $('objective-bar');
+    if (!bar) return;
+    if (!this.stage || (this.state !== GAME_STATES.LOGISTICS && this.state !== GAME_STATES.DEPLOYMENT && this.state !== GAME_STATES.BATTLE)) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const obj = this.engine?.objective || this.stage.campaign?.objective || this.stage.objective || { type: 'TAKE_TENT' };
+    const objType = obj.type || 'TAKE_TENT';
+    $('obj-title').textContent = `${t('objective.label')}: ${t(`objective.${objType}.title`)}`;
+
+    if (this.state === GAME_STATES.BATTLE && this.engine) {
+      const st = this.engine.getObjectiveStatus();
+      const phaseTag = this.engine.phase ? ` · ${t(`phase.${this.engine.phase}`)}` : '';
+      $('obj-title').textContent = `${t('objective.label')}: ${t(`objective.${objType}.title`)}${phaseTag}`;
+      $('obj-progress').textContent = t(`objective.${st.type}.progress`, st.progressParams);
+      const sec = Math.ceil(st.timeLeftSec);
+      const mm = Math.floor(sec / 60);
+      const ss = String(sec % 60).padStart(2, '0');
+      $('obj-timer').textContent = `${mm}:${ss}`;
+    } else {
+      $('obj-progress').textContent = t(`objective.${objType}.desc`);
+      const totalSec = objType === 'SURVIVE_RELIEF' ? (obj.surviveSeconds || 210) : Math.round(MAX_BATTLE_TICKS / SIM_TICK_RATE);
+      const mm = Math.floor(totalSec / 60);
+      const ss = String(totalSec % 60).padStart(2, '0');
+      $('obj-timer').textContent = `${mm}:${ss}`;
+    }
   }
 
   _computeRankKey(summary) {
@@ -1915,9 +2015,7 @@ class WarTableApp {
     banner.className = `result-banner ${isWin ? 'victory' : 'defeat'}`;
     banner.textContent = t(isWin ? 'result.victory' : 'result.defeat');
 
-    let reasonKey = 'result.defeat_msg';
-    if (isWin) reasonKey = summary.victoryReason === 'FLAG' ? 'result.victory_flag' : 'result.victory_rout';
-    if (summary.victoryReason === 'TIMEOUT') reasonKey = 'result.timeout_reason';
+    const reasonKey = `result.reason.${summary.victoryReason || (isWin ? 'ROUT' : 'DEFEAT')}`;
     $('result-reason').textContent = t(reasonKey);
     this._renderCampaignResult(isWin);
     $('btn-watch-replay').classList.toggle('hidden', !this.lastReplayInputs);
@@ -1982,7 +2080,18 @@ class WarTableApp {
       : this.hanDeployments.filter((u) => u.col === col && u.row === row);
     for (const u of units.slice(0, 2)) {
       const health = u.maxHp ? ` ${Math.ceil(u.hp)}/${u.maxHp}` : '';
-      parts.push(`• <strong>${t(UNIT_STATS[u.type].nameKey)}</strong>${health}`);
+      let stateTag = '';
+      if (u.routed) stateTag = ` · <em>${t('inspect.routed', { reason: t(`rout.reason.${u.routReason || 'losses'}`) })}</em>`;
+      else if (u.wavering) stateTag = ` · <em>${t('inspect.wavering')}</em>`;
+      else if (u.withdrawal) stateTag = ` · <em>${t('inspect.withdrawal')}</em>`;
+      else if (u.fatigueState === 'EXHAUSTED') stateTag = ` · <em>${t('inspect.fatigue_exhausted')}</em>`;
+      else if (u.fatigueState === 'WINDED') stateTag = ` · <em>${t('inspect.fatigue_winded')}</em>`;
+      const cInfo = UNIT_COUNTERS[u.type];
+      const labelFor = (id) => (UNIT_STATS[id] ? t(UNIT_STATS[id].nameKey) : t(`counter.target.${id}`));
+      const counterLine = cInfo
+        ? ` (${t('counter.beats')}: ${cInfo.beats.slice(0, 2).map(labelFor).join(', ')} · ${t('counter.fears')}: ${cInfo.fears.slice(0, 2).map(labelFor).join(', ')})`
+        : '';
+      parts.push(`• <strong>${t(UNIT_STATS[u.type].nameKey)}</strong>${health}${stateTag}${counterLine}`);
     }
 
     if (this.state === GAME_STATES.DEPLOYMENT && !this.scouted) {
@@ -1995,6 +2104,23 @@ class WarTableApp {
         ? `<span class="death-ground-pill">${t('deploy.death_ground_badge')}</span>`
         : '';
     el.innerHTML = `${parts.join(' ')}${badge}`;
+  }
+
+  _showBanner(key, faction = null) {
+    const el = $('battle-banner');
+    if (!el) return;
+    this._bannerKey = key;
+    this._bannerFaction = faction;
+    el.textContent = t(key);
+    el.className = `battle-banner${faction === FACTIONS.HAN ? ' han' : faction === FACTIONS.CHU ? ' chu' : ''}`;
+    clearTimeout(this._bannerTimer);
+    this._bannerTimer = setTimeout(() => this._hideBanner(), 2800);
+  }
+
+  _hideBanner() {
+    clearTimeout(this._bannerTimer);
+    this._bannerKey = null;
+    $('battle-banner')?.classList.add('hidden');
   }
 
   // Loop and drawing
@@ -2020,7 +2146,7 @@ class WarTableApp {
         }
       }
       const activeClash = this.engine.units.some((u) => u.alive && u.hitFlash > 0);
-      if (activeClash) soundEngine.tickBattlePulse(rawDt, 0.8);
+      if (activeClash) soundEngine.tickBattlePulse(rawDt, 0.8, this.engine.phase);
       this._updateBattleUI();
     } else if (onTable && !this.battlePaused) {
       this.fx.update(rawDt);
@@ -2046,8 +2172,10 @@ class WarTableApp {
     const stage = fighting && this.engine ? this.engine.stage : this.stage;
     drawMechanics(g, stage, fighting ? this.engine : null, proj, this.time);
     drawGates(g, stage.gates, proj, density);
+    drawObjectives(g, stage, fighting ? this.engine : null, proj, this.time);
     if (fighting && this.engine) drawSiegeObjects(g, this.engine, proj, this.time, this.renderAlpha);
-    drawFlag(g, stage, proj, this.time, fighting && this.engine ? { ratio: this.engine.flagCaptureProgress / CAPTURE.SECONDS, state: this.engine.captureState } : null);
+    const activeTent = (fighting && this.engine ? this.engine.objective.type : stage.campaign?.objective?.type || 'TAKE_TENT') === 'TAKE_TENT';
+    drawFlag(g, stage, proj, this.time, fighting && this.engine ? { ratio: this.engine.flagCaptureProgress / CAPTURE.SECONDS, state: this.engine.captureState } : null, activeTent);
 
     if (this.state === GAME_STATES.DEPLOYMENT) {
       const reserves = this._getReserveCounts();

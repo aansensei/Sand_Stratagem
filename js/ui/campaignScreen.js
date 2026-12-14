@@ -51,9 +51,15 @@ export function renderCampaign(container, progress, { onPick, onReset }) {
 }
 
 export function renderBriefing(container, stage, progress) {
-  const { commanderKey, mechanics, seal3, order } = stage.campaign;
+  const { commanderKey, mechanics, seal3, order, objective } = stage.campaign;
+  const objType = objective?.type || 'TAKE_TENT';
   const seals = earnedSeals(progress, stage.id);
   const goals = [t('seal.1.desc'), t('seal.2.desc'), t(seal3.descKey)];
+  const objectiveBox = `<div class="doctrine-reveal">
+    <div class="stat-label">${t('objective.label')}</div>
+    <strong>${t(`objective.${objType}.title`)}</strong>
+    <p>${t(`objective.${objType}.desc`)}</p>
+  </div>`;
   const commander = commanderKey
     ? `<div class="doctrine-reveal">
         <div class="stat-label">${t('campaign.brief.commander')}</div>
@@ -69,6 +75,7 @@ export function renderBriefing(container, stage, progress) {
     <div class="camp-sub">${t(stage.subtitleKey)}</div>
     <h2 class="dialog-title" id="briefing-title">${t(stage.nameKey)}</h2>
     <p>${t(stage.briefKey)}</p>
+    ${objectiveBox}
     ${UNLOCK_NOTES[order] ? `<p class="camp-unlock">${t(UNLOCK_NOTES[order])}</p>` : ''}
     ${commander}
     ${fields}

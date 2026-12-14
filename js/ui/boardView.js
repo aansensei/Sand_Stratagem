@@ -220,7 +220,16 @@ export class BoardView {
         const cell = this._cell(at);
         const linePaint = Boolean(cell && this.handlers.isLineMode?.(e));
         const grabbed = !linePaint && Boolean(cell && this.handlers.onGrab(cell));
-        this.gesture = { start: at, startCell: cell, tx: this.tx, ty: this.ty, moved: false, grabbed, linePaint };
+        this.gesture = { start: at, startCell: cell, tx: this.tx, ty: this.ty, moved: false, grabbed, linePaint, longPressed: false };
+        if (e.pointerType === 'touch' && cell && !grabbed && !linePaint) {
+          clearTimeout(this._longPressTimer);
+          this._longPressTimer = setTimeout(() => {
+            if (this.gesture && !this.gesture.moved) {
+              this.gesture.longPressed = true;
+              this.handlers.onPeek?.(cell);
+            }
+          }, 420);
+        }
         if (linePaint) this.handlers.onLinePreview?.(cell, cell);
       }
     });
@@ -244,6 +253,7 @@ export class BoardView {
       const dy = at.y - gesture.start.y;
       if (!gesture.moved && Math.hypot(dx, dy) <= DRAG_SLOP) return;
       gesture.moved = true;
+      clearTimeout(this._longPressTimer);
       if (gesture.linePaint) {
         const cell = this._cell(at);
         if (cell) this.handlers.onLinePreview?.(gesture.startCell, cell);
@@ -256,13 +266,16 @@ export class BoardView {
     });
 
     const end = (e, cancelled) => {
+      clearTimeout(this._longPressTimer);
       if (!this.pointers.delete(e.pointerId)) return;
       const gesture = this.gesture;
       this.gesture = null;
       if (this.pointers.size < 2) this.pinch = null;
       if (gesture && !this.suppress) {
         const cell = cancelled ? null : this._cell(this._local(e));
-        if (gesture.linePaint) {
+        if (gesture.longPressed) {
+          // Long-press already showed squad/terrain inspection; skip tap action.
+        } else if (gesture.linePaint) {
           this.handlers.onLineCommit?.(cancelled ? null : gesture.startCell, cell);
         } else if (gesture.grabbed && (gesture.moved || cancelled)) this.handlers.onDrop(cell);
         else {
@@ -291,7 +304,11 @@ export class BoardView {
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch') {
+        const cell = this._cell(this._local(e));
+        if (cell) this.handlers.onPeek?.(cell);
+        return;
+      }
       this.handlers.onSecondary(this._cell(this._local(e)));
     });
   }

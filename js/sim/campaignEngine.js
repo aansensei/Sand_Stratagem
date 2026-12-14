@@ -3,11 +3,13 @@
 // Runs on the same fixed tick as BattleEngine and uses no randomness of its own.
 
 import {
+  BATTLE_PHASES,
   FACTIONS,
   GRID_COLS,
   GRID_ROWS,
   MAX_BATTLE_TICKS,
   PALETTE,
+  STAMINA,
   TERRAIN,
   UNIT_STATS,
   UNIT_TYPES,
@@ -77,6 +79,208 @@ export class CampaignEngine extends BattleEngine {
 
     this._initCommandState();
     this._assignRoles();
+    this._initReserveWaves(opts);
+  }
+
+  _initReserveWaves(opts = {}) {
+    this._reserveWaves = [];
+    const totalChu = this.initialCounts[FACTIONS.CHU] || 0;
+    if (opts.noReserveWaves || !this.stage.campaign || totalChu < 10 || this.stage._isCustomTest) {
+      return;
+    }
+
+    const chuAll = this.units.filter((u) => u.faction === FACTIONS.CHU);
+    const keepFront = new Set();
+    for (const u of chuAll) {
+      if (u.isCommander || u.type === UNIT_TYPES.GENERAL || u.aiRole === 'GARRISON_ARCHER' || u.aiRole === 'FEINT_BAIT') {
+        keepFront.add(u.id);
+      }
+    }
+    // Always keep at least one guard nearest each gate in Wave 1
+    for (const g of this.stage.gates) {
+      let nearest = null;
+      let bestD = Infinity;
+      for (const u of chuAll) {
+        if (keepFront.has(u.id)) continue;
+        const d = Math.hypot(g.col + 0.5 - u.x, g.row + 0.5 - u.y);
+        if (d < bestD) {
+          bestD = d;
+          nearest = u;
+        }
+      }
+      if (nearest) keepFront.add(nearest.id);
+    }
+
+    const pool = chuAll
+      .filter((u) => !keepFront.has(u.id))
+      .sort((a, b) => b.x - a.x || (a.id < b.id ? -1 : 1));
+
+    const maxReserve = Math.min(pool.length, Math.max(2, Math.round(totalChu * 0.1)));
+    const wave2Count = Math.ceil(maxReserve * 0.5);
+    const wave3Count = maxReserve - wave2Count;
+    if (wave2Count <= 0) return;
+
+    const heldIds = new Set();
+    const wave2 = pool.slice(0, wave2Count);
+    const wave3 = pool.slice(wave2Count, wave2Count + wave3Count);
+    for (const u of wave2) heldIds.add(u.id);
+    for (const u of wave3) heldIds.add(u.id);
+
+    this.units = this.units.filter((u) => !heldIds.has(u.id));
+    this._bucketsTick = -1;
+
+    // Courtyard & Keep relief columns reinforce Chu in layered waves
+    const bonusTypes = [
+      UNIT_TYPES.ARCHER,
+      UNIT_TYPES.SHOCK_SWORDS,
+      UNIT_TYPES.ARCHER,
+      UNIT_TYPES.SPEARMEN,
+      UNIT_TYPES.CAVALRY,
+      UNIT_TYPES.SHOCK_SWORDS,
+      UNIT_TYPES.ARCHER,
+      UNIT_TYPES.HEAVY_SHIELD,
+    ];
+    const mkResUnit = (idPrefix, bi, sy) => {
+      const bType = bonusTypes[(bi + (totalChu % bonusTypes.length)) % bonusTypes.length];
+      const st = UNIT_STATS[bType];
+      const maxHp = Math.round(st.maxHp * this._pacing.HP_MULT);
+      const sx = GRID_COLS - 1.5;
+      return {
+        id: `${idPrefix}_${bi}`,
+        faction: FACTIONS.CHU,
+        type: bType,
+        x: sx,
+        y: sy,
+        prevX: sx,
+        prevY: sy,
+        facing: Math.PI,
+        prevFacing: Math.PI,
+        hp: maxHp,
+        maxHp,
+        morale: st.morale,
+        maxMorale: st.morale,
+        stamina: STAMINA.MAX,
+        maxStamina: STAMINA.MAX,
+        fatigueState: 'FRESH',
+        _nudgeUntilTick: -1,
+        attackTimer: 0.25,
+        alive: true,
+        routed: false,
+        fled: false,
+        wavering: false,
+        routReason: null,
+        routedTicks: 0,
+        rallyCount: 0,
+        withdrawal: null,
+        _attackedSelf: false,
+        _lastAttackedTick: -999,
+        _lastAttackReason: 'losses',
+        _neighbourLosses: [],
+        deathGround: false,
+        concealed: false,
+        ambushBuffTimer: 0,
+        ambushShockReady: false,
+        hitFlash: 0,
+        animPhase: bi,
+        prevAnimPhase: bi,
+        targetId: null,
+        isMoving: false,
+        hasLadder: false,
+        ammo: st.ammo ?? null,
+        aimTarget: null,
+        dockedWall: null,
+        _generalAura: false,
+        homeX: sx,
+        homeY: sy,
+        spottedUntilTick: -1,
+        caltropSlowTimer: 0,
+        ambushBurstTimer: 0,
+        _sortieState: 'IDLE',
+        _sortieUntilTick: 0,
+        _sortieCooldownTick: 0,
+        _sortieTargetId: null,
+        _sortieGate: null,
+        _retreatTarget: null,
+        _plugAssigned: false,
+        _addedInitial: true,
+      };
+    };
+
+    const w2Bonus = Math.max(2, Math.min(7, Math.round(totalChu * 0.16)));
+    for (let bi = 0; bi < w2Bonus; bi++) wave2.push(mkResUnit('chu_court_res', bi, 3 + ((bi * 2) % 8)));
+
+    const w3Bonus = Math.max(3, Math.min(9, Math.round(totalChu * 0.22)));
+    for (let bi = 0; bi < w3Bonus; bi++) wave3.push(mkResUnit('chu_keep_res', bi, 3.5 + ((bi * 2) % 8)));
+
+    if (wave2.length > 0) this._reserveWaves.push({ wave: 2, triggerSec: 115, units: wave2 });
+    if (wave3.length > 0) this._reserveWaves.push({ wave: 3, triggerSec: 225, units: wave3 });
+  }
+
+  _findSafeReserveSpawn(u) {
+    const startCol = Math.max(Math.floor(u.homeX), Math.min(GRID_COLS - 2, this._outerWallCol + 2));
+    const startRow = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.homeY)));
+    const candidates = [[startCol, startRow]];
+    for (let r = 1; r <= 4; r++) {
+      for (let dc = 0; dc <= 4; dc++) {
+        for (const dr of [-r, 0, r]) {
+          candidates.push([Math.min(GRID_COLS - 2, startCol + dc), Math.max(1, Math.min(GRID_ROWS - 2, startRow + dr))]);
+        }
+      }
+    }
+    candidates.push([GRID_COLS - 2, 7], [GRID_COLS - 2, 4], [GRID_COLS - 2, 10]);
+    for (const [c, r] of candidates) {
+      const t = this.stage.grid[r]?.[c];
+      if (!t || t === TERRAIN.WALL || t === TERRAIN.RIVER || t === TERRAIN.MOAT || t === TERRAIN.GATE) continue;
+      const enemyNear = this._activeHan.some((e) => Math.hypot(e.x - (c + 0.5), e.y - (r + 0.5)) <= 1.6);
+      if (!enemyNear) return { x: c + 0.5, y: r + 0.5 };
+    }
+    return { x: GRID_COLS - 1.5, y: 7.5 };
+  }
+
+  _triggerNextReserveWave(reason = 'TIME') {
+    if (!this._reserveWaves || this._reserveWaves.length === 0) return false;
+    const next = this._reserveWaves.shift();
+    for (const u of next.units) {
+      const pos = this._findSafeReserveSpawn(u);
+      u.x = pos.x;
+      u.y = pos.y;
+      u.prevX = pos.x;
+      u.prevY = pos.y;
+      u.stamina = STAMINA.MAX;
+      u.fatigueState = 'FRESH';
+      u.aiRole = 'RESERVE';
+      u.reserveTriggered = true;
+      u.maxChase = 12;
+      if (reason === 'STALL' || reason === 'WIPED' || this.phase === BATTLE_PHASES.KEEP_STORM) {
+        u._nudgeUntilTick = this.tick + 15 * 30;
+      }
+      if (u._addedInitial) this.initialCounts[FACTIONS.CHU]++;
+      this.units.push(u);
+    }
+    this._bucketsTick = -1;
+    this._lastCombatTick = this.tick;
+    const anchor = next.units[0];
+    if (anchor) this.emitCallout('callout.reinforce', anchor.x, anchor.y - 0.3, PALETTE.chuAccent);
+    this.emitEvent('banner', {
+      key: next.wave === 2 ? 'banner.chu_reserve_wave' : 'banner.chu_final_reserve',
+      faction: FACTIONS.CHU,
+      kind: 'RESERVE',
+    });
+    return true;
+  }
+
+  _stepReserveWaves() {
+    if (!this._reserveWaves || this._reserveWaves.length === 0) return;
+    const next = this._reserveWaves[0];
+    const activeChu = this._activeChu.filter((u) => u.alive && !u.routed).length;
+    const lowFront = activeChu <= 2;
+    const flagThreat = this.flagCaptureProgress > 1.5;
+    const keepForced =
+      (next.wave === 2 && ((this.phase === BATTLE_PHASES.KEEP_STORM && this.elapsed >= 80) || flagThreat)) ||
+      (next.wave === 3 && ((this.phase === BATTLE_PHASES.KEEP_STORM && this.elapsed >= 165) || flagThreat));
+    if (this.elapsed >= next.triggerSec || keepForced || lowFront) {
+      this._triggerNextReserveWave(lowFront ? 'LOW_FRONT' : 'TIME');
+    }
   }
 
   _initCommandState() {
@@ -95,6 +299,7 @@ export class CampaignEngine extends BattleEngine {
     this._collapsedBreaches = [];
     this._commandEvalTick = -10;
     this._sortieCooldownGlobalTick = 0;
+    this._sortieRetreatBannerTick = -200;
     this._counterBatteryCalloutTick = -200;
   }
 
@@ -204,6 +409,7 @@ export class CampaignEngine extends BattleEngine {
     for (const u of this.units) {
       u.concealed = false;
       if (!living(u)) continue;
+      if (this.signalRevealed && u.faction === FACTIONS.CHU) continue;
       const near = (x, y, radius) => Math.hypot(x - u.x, y - u.y) <= radius;
       const lit =
         (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) ||
@@ -323,13 +529,22 @@ export class CampaignEngine extends BattleEngine {
 
     const fx = this.stage.flagPos.col + 0.5;
     const fy = this.stage.flagPos.row + 0.5;
-    const flagThreat = seen.find((e) => Math.hypot(e.x - fx, e.y - fy) <= 2.6);
+    let flagThreat = this._cachedFlagThreat;
+    if (this._defenderCacheTick !== this.tick) {
+      this._defenderCacheTick = this.tick;
+      flagThreat = seen.find((e) => Math.hypot(e.x - fx, e.y - fy) <= 2.6) || null;
+      this._cachedFlagThreat = flagThreat;
+      this._cachedBreached = this.stage.gates.some((g) => g.breached);
+      this._cachedGateWeak =
+        this._cachedBreached || this.stage.gates.some((g) => g.hp < g.maxHp * (this.aiProfile.reserveGateHpPct || 0.6));
+      this._cachedRamNear = seen.some((e) => e.type === UNIT_TYPES.SIEGE_RAM && e.x >= this.wallCol - 4.5);
+    }
     if (flagThreat && u.aiRole !== 'GARRISON_ARCHER' && Math.hypot(u.x - fx, u.y - fy) <= 6.0) {
       return this._unitTarget(u, flagThreat);
     }
 
-    const breached = this.stage.gates.some((g) => g.breached);
-    const gateWeak = breached || this.stage.gates.some((g) => g.hp < g.maxHp * (this.aiProfile.reserveGateHpPct || 0.6));
+    const breached = this._cachedBreached;
+    const gateWeak = this._cachedGateWeak;
 
     if (u.aiRole === 'AMBUSH_RESERVE' && !u.ambushSprung) {
       const hold = this.aiProfile.ambushHoldDist || 3.5;
@@ -359,7 +574,7 @@ export class CampaignEngine extends BattleEngine {
     }
 
     if (u.aiRole === 'SALLY_VANGUARD' && !u.sallyTriggered) {
-      const ramNear = seen.some((e) => e.type === UNIT_TYPES.SIEGE_RAM && e.x >= this.wallCol - 4.5);
+      const ramNear = this._cachedRamNear;
       if (this.elapsed < (this.aiProfile.sallyDelaySec || 12) && !ramNear && !gateWeak) return null;
       u.sallyTriggered = true;
     }
@@ -372,12 +587,18 @@ export class CampaignEngine extends BattleEngine {
           u.feintTimer = 6.0;
           u.homeX = Math.min(GRID_COLS - 2, this.wallCol + 1.5);
           if (this.stage.gates.length > 0) u.homeY = this.stage.gates[0].row + 0.5;
+          u.withdrawal = { kind: 'FEIGNED_RETREAT', x: u.homeX, y: u.homeY };
           this.emitCallout('callout.feint_retreat', u.x, u.y - 0.35, PALETTE.chuAccent);
+          this.emitEvent('banner', { key: 'banner.withdraw_feint', faction: FACTIONS.CHU, kind: 'FEIGNED_RETREAT' });
         }
       } else if (u.feintState === 'WITHDRAW') {
         u.feintTimer -= this.fixedDt;
-        if (u.feintTimer > 0 && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.8) return this._moveOrder(u, u.homeX, u.homeY);
+        if (u.feintTimer > 0 && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.8) {
+          u.withdrawal = { kind: 'FEIGNED_RETREAT', x: u.homeX, y: u.homeY };
+          return this._moveOrder(u, u.homeX, u.homeY);
+        }
         u.feintState = 'FIGHT';
+        u.withdrawal = null;
         u.maxChase = 5.0;
       }
     }
@@ -396,9 +617,15 @@ export class CampaignEngine extends BattleEngine {
         if (g) {
           u._sortieState = 'RETREATING';
           u._retreatTarget = { x: Math.min(GRID_COLS - 2, g.col + 1.3), y: g.row + 0.5 };
+          u.withdrawal = { kind: 'SORTIE_RETURN', x: u._retreatTarget.x, y: u._retreatTarget.y };
+          if (this.tick - this._sortieRetreatBannerTick >= 150) {
+            this._sortieRetreatBannerTick = this.tick;
+            this.emitEvent('banner', { key: 'banner.withdraw_sortie', faction: FACTIONS.CHU, kind: 'SORTIE_RETURN' });
+          }
           return this._moveOrder(u, u._retreatTarget.x, u._retreatTarget.y);
         }
         u._sortieState = 'IDLE';
+        u.withdrawal = null;
       } else {
         return this._unitTarget(u, targetUnit);
       }
@@ -408,7 +635,9 @@ export class CampaignEngine extends BattleEngine {
       if (u.x >= safeCol || this.tick >= u._sortieUntilTick + 150) {
         u._sortieState = 'IDLE';
         u._sortieCooldownTick = this.tick + 240;
+        u.withdrawal = null;
       } else {
+        u.withdrawal = { kind: 'SORTIE_RETURN', x: rt.x, y: rt.y };
         return this._moveOrder(u, rt.x, rt.y);
       }
     }
@@ -424,7 +653,16 @@ export class CampaignEngine extends BattleEngine {
     let best = null;
     let bestScore = -Infinity;
     const reach = super.getUnitEffectiveRange(u);
-    const gateGuardCap = breached || gateWeak ? Math.max(u.maxChase, 4.2) : Math.max(u.maxChase, 2.8);
+    const reliefPress = this.objective?.type === 'SURVIVE_RELIEF' && this.elapsed >= 4;
+    const gateGuardCap = u._nudgeUntilTick > this.tick
+      ? 24
+      : u.isCommander
+        ? (this.phase === BATTLE_PHASES.KEEP_STORM ? 4.5 : 1.8)
+        : reliefPress
+          ? 24
+          : breached || gateWeak
+            ? Math.max(u.maxChase, 4.2)
+            : Math.max(u.maxChase, 2.8);
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (!isRanged) {
@@ -432,7 +670,13 @@ export class CampaignEngine extends BattleEngine {
       }
       const dx = e.x - u.x;
       const dy = e.y - u.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
+      const distSq = dx * dx + dy * dy;
+      if (bestScore > -Infinity && u.aiRole !== 'GARRISON_ARCHER') {
+        const maxBonus = 4.5 + counterWeight;
+        const threshold = (maxBonus - bestScore) / 2.2;
+        if (threshold > 0 && distSq >= threshold * threshold) continue;
+      }
+      const d = Math.sqrt(distSq);
       if (u.aiRole === 'GARRISON_ARCHER' && d > reach + 0.5) continue;
       if (u.aiRole === 'GATE_GUARD') {
         const hx = e.x - u.homeX;
@@ -479,6 +723,9 @@ export class CampaignEngine extends BattleEngine {
 
     if (!best && (u.aiRole !== 'GARRISON_ARCHER' || this._keepFallbackTriggered) && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.35) {
       return this._moveOrder(u, u.homeX, u.homeY);
+    }
+    if (u.withdrawal?.kind === 'KEEP_FALLBACK' && Math.hypot(u.homeX - u.x, u.homeY - u.y) <= 0.85) {
+      u.withdrawal = null;
     }
     return best;
   }
@@ -587,12 +834,15 @@ export class CampaignEngine extends BattleEngine {
           const kw = keepWallTiles[wi++ % keepWallTiles.length];
           u.homeX = kw.col + 0.5;
           u.homeY = kw.row + 0.5;
+          u.withdrawal = { kind: 'KEEP_FALLBACK', x: u.homeX, y: u.homeY };
         } else if (UNIT_STATS[u.type]?.isFoot && u.x < this._keepWallCol) {
           u.homeX = keepGate ? keepGate.col + 1.0 : Math.min(GRID_COLS - 2, this._keepWallCol + 1.2);
           u.homeY = keepGate ? keepGate.row + 0.5 : this.stage.flagPos.row + 0.5;
+          u.withdrawal = { kind: 'KEEP_FALLBACK', x: u.homeX, y: u.homeY };
         }
       }
       this.emitCallout('callout.fall_back_keep', this._keepWallCol + 0.5, this.stage.flagPos.row + 0.3, PALETTE.chuAccent);
+      this.emitEvent('banner', { key: 'banner.withdraw_keep', faction: FACTIONS.CHU, kind: 'KEEP_FALLBACK' });
     }
 
     // 4. Open-gate & flank sorties against exposed Han artillery or unguarded archers
@@ -649,6 +899,7 @@ export class CampaignEngine extends BattleEngine {
     this._rebuildSpatialBuckets();
     this._seenHan = this._activeHan.filter((e) => !e.concealed);
     this._updateCommandAI();
+    this._stepReserveWaves();
     this._stepReinforcements();
     this._stepFires();
     this._stepCaltrops();
@@ -691,6 +942,15 @@ export class CampaignEngine extends BattleEngine {
           alive: true,
           routed: false,
           fled: false,
+          wavering: false,
+          routReason: null,
+          routedTicks: 0,
+          rallyCount: 0,
+          withdrawal: null,
+          _attackedSelf: false,
+          _lastAttackedTick: -999,
+          _lastAttackReason: 'losses',
+          _neighbourLosses: [],
           deathGround: false,
           concealed: false,
           ambushBuffTimer: 0,
@@ -758,7 +1018,7 @@ export class CampaignEngine extends BattleEngine {
       for (const u of this.units) {
         if (!living(u) || Math.floor(u.x) !== f.col || Math.floor(u.y) !== f.row) continue;
         u.hp = Math.max(0, u.hp - 7 * dt);
-        this.applyMoraleDamage(u, 5 * dt, f.col + 0.5, f.row + 0.5);
+        this.applyMoraleDamage(u, 5 * dt, f.col + 0.5, f.row + 0.5, { isNeighbour: false, reason: 'losses' });
         if (u.hp <= 0) {
           u.alive = false;
           if (u.faction === FACTIONS.HAN) this.tally.fireDeaths++;
@@ -784,7 +1044,7 @@ export class CampaignEngine extends BattleEngine {
         if (u.type === UNIT_TYPES.INFANTRY) clearing = true;
         else if (UNIT_STATS[u.type]?.isMounted && u.caltropSlowTimer <= 0) {
           u.hp = Math.max(0, u.hp - spikes.cfg.cavDamage);
-          this.applyMoraleDamage(u, spikes.cfg.cavMoraleShock, spikes.col + 0.5, spikes.row + 0.5);
+          this.applyMoraleDamage(u, spikes.cfg.cavMoraleShock, spikes.col + 0.5, spikes.row + 0.5, { isNeighbour: false, reason: 'losses' });
           u.caltropSlowTimer = spikes.cfg.slowSec;
           u.caltropSlowMult = spikes.cfg.slowMult ?? 0.4;
           if (u.hp <= 0) u.alive = false;
@@ -819,10 +1079,11 @@ export class CampaignEngine extends BattleEngine {
     for (const lt of sl.laneTiles) {
       if (lt.row >= 0 && lt.row < GRID_ROWS && lt.col >= 0 && lt.col < GRID_COLS) this.stage.grid[lt.row][lt.col] = TERRAIN.RIVER;
     }
+    this._connectivityKey = '';
     for (const u of this.units) {
       if (!living(u) || !sl.laneTiles.some((lt) => Math.floor(u.x) === lt.col && Math.floor(u.y) === lt.row)) continue;
       u.hp = Math.max(0, u.hp - (sl.burstDamage || 32));
-      this.applyMoraleDamage(u, sl.burstMoraleShock || 18, u.x, u.y);
+      this.applyMoraleDamage(u, sl.burstMoraleShock || 18, u.x, u.y, { isNeighbour: false, reason: 'losses' });
       if (u.faction === FACTIONS.CHU) this.tally.floodChuHits++;
       const ux = Math.floor(u.x);
       const uy = Math.floor(u.y);
@@ -843,9 +1104,10 @@ export class CampaignEngine extends BattleEngine {
     this.emitCallout('callout.flood_released', sl.sluicePos.col + 0.5, sl.sluicePos.row + 0.4, PALETTE.hanAccent);
   }
 
-  // The fortress wins when the clock runs out.
+  // The fortress wins when the clock runs out unless a primary objective completed.
   _checkWinLoss() {
-    const holding = (faction) => this.units.some((u) => u.faction === faction && living(u));
+    if (this._checkObjectiveWinLoss()) return;
+    const holding = (faction) => this.units.some((u) => u.faction === faction && living(u) && !u.isSiegeTrain);
     if (!holding(FACTIONS.CHU)) this._finishBattle(FACTIONS.HAN, 'ROUT');
     else if (!holding(FACTIONS.HAN)) this._finishBattle(FACTIONS.CHU, 'DEFEAT');
     else if (this.tick >= MAX_BATTLE_TICKS || this._isStalled()) this._finishBattle(FACTIONS.CHU, 'TIMEOUT');

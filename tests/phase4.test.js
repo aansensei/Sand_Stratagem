@@ -66,6 +66,10 @@ test('Phase 4 open-gate sortie strikes exposed trebuchet then retreats behind ga
     },
   });
 
+  // The escort survives the charge, so the battle lasts long enough for the sortie to return
+  const escort = engine.units.find((u) => u.id === 'han_escort');
+  escort.hp = escort.maxHp = 5000;
+
   let sawAttacking = false;
   let sawRetreating = false;
   let cavMovedOutside = false;

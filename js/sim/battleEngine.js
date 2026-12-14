@@ -3,18 +3,24 @@
 // in both the browser and Node.
 
 import {
+  BATTLE_PHASES,
   CAPTURE,
+  COMBAT_PACING,
   DEATH_GROUND_BUFF,
   FACTIONS,
+  getCounterMultiplier,
   GRID_COLS,
   GRID_ROWS,
   MAX_BATTLE_TICKS,
+  OBJECTIVE_TYPES,
   PALETTE,
   SIEGE_CONSTANTS,
   SIM_FIXED_DT,
   SIM_TICK_RATE,
+  STAMINA,
   TERRAIN,
   TERRAIN_CONFIG,
+  UNIT_COUNTERS,
   UNIT_STATS,
   UNIT_TYPES,
 } from '../core/constants.js';
@@ -24,6 +30,16 @@ import { StratagemManager } from './stratagems.js';
 const SALLY_OPEN_SEC = 3.2;
 const SALLY_COOLDOWN_SEC = 5.5;
 const WALL_COVER_MULT = 0.55;
+const NEIGHBOUR_MORALE_WINDOW_TICKS = 5 * SIM_TICK_RATE;
+const NEIGHBOUR_MORALE_CAP_5S = 20;
+const WAVERING_FLOOR = 16;
+const WAVERING_ENTER_RATIO = 0.28;
+const WAVERING_EXIT_RATIO = 0.42;
+const ARMY_ROUT_WINDOW_TICKS = 3 * SIM_TICK_RATE;
+const ARMY_ROUT_MAX_PCT_3S = 0.15;
+const RALLY_CLEAR_DIST = 4.5;
+const RALLY_MIN_HP_RATIO = 0.22;
+const RALLY_THRESHOLD = 38;
 
 function speedProfileKey(type) {
   const s = UNIT_STATS[type];
@@ -64,7 +80,8 @@ function normalizeScheduledInputs(scheduledInputs) {
     .sort((a, b) => a.tick - b.tick || a.seqIndex - b.seqIndex);
 }
 
-const STALL_TICKS = 40 * SIM_TICK_RATE;
+const STALL_TICKS = 90 * SIM_TICK_RATE;
+const ANTI_STALL_INTERVAL_TICKS = 20 * SIM_TICK_RATE;
 
 export class BattleEngine {
   constructor({
@@ -96,7 +113,14 @@ export class BattleEngine {
     this.fixedDt = SIM_FIXED_DT;
     this.tick = 0;
     this.lastActionTick = 0;
+    this._lastCombatTick = 0;
+    this._lastNudgeTick = 0;
+    this.phase = BATTLE_PHASES.APPROACH;
     this.elapsed = 0;
+    const isFullBattle =
+      hanDeployments.length + chuDeployments.length >= 24 ||
+      (Boolean(stage.campaign?.aiProfile) && hanDeployments.length + chuDeployments.length >= 12);
+    this._pacing = isFullBattle ? COMBAT_PACING.BATTLE : COMBAT_PACING.SKIRMISH;
     this.finished = false;
     this.winner = null;
     this.victoryReason = null;
@@ -124,6 +148,7 @@ export class BattleEngine {
 
     this.walls = new Map();
     this.moats = new Map();
+    const wallHp = this._pacing === COMBAT_PACING.BATTLE ? 960 : (TERRAIN_CONFIG[TERRAIN.WALL].baseHp || 480);
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const t = this.stage.grid[r][c];
@@ -131,8 +156,8 @@ export class BattleEngine {
           this.walls.set(`${c},${r}`, {
             col: c,
             row: r,
-            maxHp: TERRAIN_CONFIG[TERRAIN.WALL].baseHp || 420,
-            hp: TERRAIN_CONFIG[TERRAIN.WALL].baseHp || 420,
+            maxHp: wallHp,
+            hp: wallHp,
             collapsed: false,
           });
         } else if (t === TERRAIN.MOAT) {
@@ -166,6 +191,10 @@ export class BattleEngine {
     for (const g of this.stage.gates) {
       this._gateByIdx[g.row * GRID_COLS + g.col] = g;
     }
+    this._wallByIdx = new Array(cellCount).fill(null);
+    for (const w of this.walls.values()) {
+      this._wallByIdx[w.row * GRID_COLS + w.col] = w;
+    }
     this._moatByIdx = new Array(cellCount).fill(null);
     for (const m of this.moats.values()) {
       this._moatByIdx[m.row * GRID_COLS + m.col] = m;
@@ -174,7 +203,17 @@ export class BattleEngine {
     this._intactGates = this.stage.gates.filter((g) => !g.breached);
     this._intactGatesTick = -1;
 
+    this.objective = this._initObjective(this.stage);
+    this.granaries = this.objective.granaries || [];
+    this.signalRevealed = false;
+    this.secondaryPoints = this._initSecondaryPoints();
+
     this.units = [];
+    this._routTicks = {
+      [FACTIONS.HAN]: [],
+      [FACTIONS.CHU]: [],
+    };
+    this.commanderId = null;
     this._initUnits(hanDeployments, chuDeployments);
     this.initialCounts = {
       [FACTIONS.HAN]: hanDeployments.length,
@@ -191,6 +230,7 @@ export class BattleEngine {
     this._compClimb = new Int16Array(cellCount);
     this._compWall = new Int16Array(cellCount);
     this._connectivityKey = '';
+    this._connectivityDirty = true;
     this._hasSiegeTowers = hanDeployments.some((d) => d.type === UNIT_TYPES.SIEGE_TOWER);
     this._hasGenerals =
       hanDeployments.some((d) => d.type === UNIT_TYPES.GENERAL) ||
@@ -199,6 +239,109 @@ export class BattleEngine {
     this._routedFlowCache = new Map();
     this._bucketsTick = -1;
     this._hasDynamicClimbers = false;
+    this._sepOut = { vx: 0, vy: 0 };
+    this._wpOut = { x: 0, y: 0, gatesOnPath: [] };
+  }
+
+  _initObjective(stage) {
+    const raw = stage.campaign?.objective || stage.objective || { type: OBJECTIVE_TYPES.TAKE_TENT };
+    const type = raw.type || OBJECTIVE_TYPES.TAKE_TENT;
+    const obj = { type };
+    if (type === OBJECTIVE_TYPES.BURN_GRANARIES) {
+      obj.granaries = (raw.granaries || []).map((g, i) => ({
+        id: i,
+        col: g.col,
+        row: g.row,
+        hp: g.hp || 160,
+        maxHp: g.hp || 160,
+        burned: false,
+      }));
+    } else if (type === OBJECTIVE_TYPES.HOLD_POINT && raw.point) {
+      obj.holdPoint = {
+        id: 'primary_hold',
+        kind: raw.point.kind || 'GATEHOUSE',
+        col: raw.point.col,
+        row: raw.point.row,
+        x: raw.point.col + 0.5,
+        y: raw.point.row + 0.5,
+        radius: raw.point.radius || 1.75,
+        seconds: raw.point.seconds || 16,
+        progress: 0,
+        state: 'IDLE',
+      };
+    } else if (type === OBJECTIVE_TYPES.ESCORT_TRAIN && raw.targetPos) {
+      obj.targetPos = {
+        col: raw.targetPos.col,
+        row: raw.targetPos.row,
+        x: raw.targetPos.col + 0.5,
+        y: raw.targetPos.row + 0.5,
+        radius: raw.targetPos.radius || 1.8,
+      };
+    } else if (type === OBJECTIVE_TYPES.SURVIVE_RELIEF) {
+      obj.surviveSeconds = raw.surviveSeconds || 65;
+    }
+    return obj;
+  }
+
+  _initSecondaryPoints() {
+    const points = [];
+    const primaryHold = this.objective?.holdPoint;
+    let gateCount = 0;
+    for (let i = 0; i < this.stage.gates.length && gateCount < 2; i++) {
+      const g = this.stage.gates[i];
+      if (g.breached || g.col > this.wallCol + 2) continue;
+      if (primaryHold && primaryHold.col === g.col && primaryHold.row === g.row) continue;
+      gateCount++;
+      points.push({
+        id: `gatehouse_${i}`,
+        kind: 'GATEHOUSE',
+        col: g.col,
+        row: g.row,
+        x: g.col + 0.35,
+        y: g.row + 0.5,
+        radius: 1.18,
+        seconds: this._pacing === COMBAT_PACING.BATTLE ? 38 : 18,
+        progress: 0,
+        state: 'IDLE',
+        done: false,
+        gate: g,
+      });
+    }
+
+    // Add one Signal Tower strongpoint on a mid-field hill or open flank
+    let sigTile = null;
+    let bestSigScore = -Infinity;
+    for (let r = 1; r < GRID_ROWS - 1; r++) {
+      for (let c = 9; c <= Math.min(13, this.wallCol); c++) {
+        const t = this.stage.grid[r][c];
+        if (t !== TERRAIN.HILL && t !== TERRAIN.PLAIN) continue;
+        if (this.stage.flagPos.col === c && this.stage.flagPos.row === r) continue;
+        if (primaryHold && Math.hypot(primaryHold.col - c, primaryHold.row - r) < 2.5) continue;
+        if (points.some((p) => Math.hypot(p.col - c, p.row - r) < 2.8)) continue;
+        const edgeDist = Math.min(r, GRID_ROWS - 1 - r);
+        const score = (t === TERRAIN.HILL ? 4 : 0) + (edgeDist <= 4 ? 2 : 0) - Math.abs(c - 11) * 0.4;
+        if (score > bestSigScore) {
+          bestSigScore = score;
+          sigTile = { col: c, row: r };
+        }
+      }
+    }
+    if (sigTile) {
+      points.push({
+        id: 'signal_tower',
+        kind: 'SIGNAL_TOWER',
+        col: sigTile.col,
+        row: sigTile.row,
+        x: sigTile.col + 0.5,
+        y: sigTile.row + 0.5,
+        radius: 1.55,
+        seconds: 7,
+        progress: 0,
+        state: 'IDLE',
+        done: false,
+      });
+    }
+    return points;
   }
 
   _initWallEngines() {
@@ -242,6 +385,7 @@ export class BattleEngine {
         d.hasLadder === true ||
         (d.hasLadder !== false && hasWalls && stats.canCarryLadder && ladderIndex++ % 2 === 0);
 
+      const scaledMaxHp = Math.round(stats.maxHp * this._pacing.HP_MULT);
       this.units.push({
         id: d.id,
         faction: FACTIONS.HAN,
@@ -252,14 +396,27 @@ export class BattleEngine {
         prevY: startY,
         facing: 0,
         prevFacing: 0,
-        hp: stats.maxHp,
-        maxHp: stats.maxHp,
+        hp: scaledMaxHp,
+        maxHp: scaledMaxHp,
         morale: startMorale,
         maxMorale: stats.morale,
+        stamina: STAMINA.MAX,
+        maxStamina: STAMINA.MAX,
+        fatigueState: 'FRESH',
+        _nudgeUntilTick: -1,
         attackTimer: 0.2,
         alive: true,
         routed: false,
         fled: false,
+        wavering: false,
+        routReason: null,
+        routedTicks: 0,
+        rallyCount: 0,
+        withdrawal: null,
+        _attackedSelf: false,
+        _lastAttackedTick: -999,
+        _lastAttackReason: 'losses',
+        _neighbourLosses: [],
         deathGround,
         concealed: this.stage.grid[d.row][d.col] === TERRAIN.FOREST,
         ambushBuffTimer: 0,
@@ -285,6 +442,7 @@ export class BattleEngine {
       const startY = d.row + 0.5;
       const animPhase = this.rng.next() * Math.PI * 2;
 
+      const scaledChuMaxHp = Math.round(stats.maxHp * this._pacing.HP_MULT);
       this.units.push({
         id: d.id,
         faction: FACTIONS.CHU,
@@ -295,14 +453,27 @@ export class BattleEngine {
         prevY: startY,
         facing: Math.PI,
         prevFacing: Math.PI,
-        hp: stats.maxHp,
-        maxHp: stats.maxHp,
+        hp: scaledChuMaxHp,
+        maxHp: scaledChuMaxHp,
         morale: startMorale,
         maxMorale: stats.morale,
+        stamina: STAMINA.MAX,
+        maxStamina: STAMINA.MAX,
+        fatigueState: 'FRESH',
+        _nudgeUntilTick: -1,
         attackTimer: 0.25,
         alive: true,
         routed: false,
         fled: false,
+        wavering: false,
+        routReason: null,
+        routedTicks: 0,
+        rallyCount: 0,
+        withdrawal: null,
+        _attackedSelf: false,
+        _lastAttackedTick: -999,
+        _lastAttackReason: 'losses',
+        _neighbourLosses: [],
         deathGround: false,
         concealed: this.stage.grid[d.row][d.col] === TERRAIN.FOREST,
         ambushBuffTimer: 0,
@@ -330,10 +501,120 @@ export class BattleEngine {
       const firstHan = this.units.find((u) => u.faction === FACTIONS.HAN);
       this.emitCallout('callout.starving', firstHan.x, firstHan.y - 0.45, PALETTE.moraleLow);
     }
+
+    if (this.objective.type === OBJECTIVE_TYPES.KILL_COMMANDER) {
+      const chuUnits = this.units.filter((u) => u.faction === FACTIONS.CHU);
+      const cmdr =
+        chuUnits.find((u) => u.type === UNIT_TYPES.GENERAL) ||
+        chuUnits
+          .slice()
+          .sort((a, b) => {
+            const ra = UNIT_STATS[a.type].isRanged ? 0 : 1;
+            const rb = UNIT_STATS[b.type].isRanged ? 0 : 1;
+            if (ra !== rb) return rb - ra;
+            return b.maxHp - a.maxHp;
+          })[0];
+      if (cmdr) {
+        cmdr.isCommander = true;
+        cmdr.maxHp = Math.round(cmdr.maxHp * 5.2);
+        cmdr.hp = cmdr.maxHp;
+        cmdr.maxMorale = Math.max(cmdr.maxMorale, 300);
+        cmdr.morale = cmdr.maxMorale;
+        if (this.stage.campaign) {
+          const keepCol = Math.min(GRID_COLS - 2, Math.max(this.walls.size > 0 ? this.wallCol + 5 : 19, this.stage.flagPos.col));
+          const keepRow = this.stage.flagPos.row;
+          const kt = this.stage.grid[keepRow]?.[keepCol];
+          if (kt && kt !== TERRAIN.WALL && kt !== TERRAIN.RIVER && kt !== TERRAIN.MOAT && kt !== TERRAIN.GATE) {
+            cmdr.x = keepCol + 0.5;
+            cmdr.y = keepRow + 0.5;
+            cmdr.prevX = cmdr.x;
+            cmdr.prevY = cmdr.y;
+          }
+        }
+        this.commanderId = cmdr.id;
+      }
+    }
+
+    if (this.objective.type === OBJECTIVE_TYPES.ESCORT_TRAIN) {
+      const spawnRows = [6, 8, 5, 9, 4, 10];
+      let spawned = 0;
+      for (const sr of spawnRows) {
+        if (spawned >= 2) break;
+        for (let sc = 1; sc <= 3; sc++) {
+          const t = this.stage.grid[sr]?.[sc];
+          if (t !== TERRAIN.PLAIN && t !== TERRAIN.FORD && t !== TERRAIN.HILL) continue;
+          if (this.units.some((u) => Math.floor(u.x) === sc && Math.floor(u.y) === sr)) continue;
+          const sx = sc + 0.5;
+          const sy = sr + 0.5;
+          const st = UNIT_STATS[UNIT_TYPES.SIEGE_RAM];
+          this.units.push({
+            id: `han_train_${++spawned}`,
+            faction: FACTIONS.HAN,
+            type: UNIT_TYPES.SIEGE_RAM,
+            isSiegeTrain: true,
+            x: sx,
+            y: sy,
+            prevX: sx,
+            prevY: sy,
+            facing: 0,
+            prevFacing: 0,
+            hp: 950,
+            maxHp: 950,
+            morale: 120,
+            maxMorale: 120,
+            stamina: STAMINA.MAX,
+            maxStamina: STAMINA.MAX,
+            fatigueState: 'FRESH',
+            _nudgeUntilTick: -1,
+            attackTimer: 0.2,
+            alive: true,
+            routed: false,
+            fled: false,
+            wavering: false,
+            routReason: null,
+            routedTicks: 0,
+            rallyCount: 0,
+            withdrawal: null,
+            _attackedSelf: false,
+            _lastAttackedTick: -999,
+            _lastAttackReason: 'losses',
+            _neighbourLosses: [],
+            deathGround: false,
+            concealed: false,
+            ambushBuffTimer: 0,
+            ambushShockReady: false,
+            hitFlash: 0,
+            animPhase: spawned,
+            prevAnimPhase: spawned,
+            targetId: null,
+            isMoving: false,
+            hasLadder: false,
+            ammo: null,
+            aimTarget: null,
+            dockedWall: null,
+            playerOrder: null,
+            _generalAura: false,
+            startTrainX: sx,
+            speed: st.speed,
+          });
+          break;
+        }
+      }
+    }
   }
 
   emitEvent(name, payload) {
     if (name !== 'callout' && name !== 'battleEnd') this.lastActionTick = this.tick;
+    if (
+      name === 'hit' ||
+      name === 'gateHit' ||
+      name === 'gateBreach' ||
+      name === 'wallCollapsed' ||
+      name === 'wallSapped' ||
+      name === 'granaryBurned'
+    ) {
+      this._lastCombatTick = this.tick;
+    }
     if (this.listeners && typeof this.listeners[name] === 'function') {
       this.listeners[name](payload);
     }
@@ -370,12 +651,17 @@ export class BattleEngine {
       if (!u.alive || u.routed || u.faction !== FACTIONS.HAN || !idSet.has(u.id)) continue;
       if (order.kind === 'ADVANCE') {
         u.playerOrder = null;
+        u.withdrawal = null;
       } else if (order.kind === 'HOLD') {
         u.playerOrder = { kind: 'HOLD' };
+        u.withdrawal = null;
       } else if (order.kind === 'FALL_BACK') {
-        u.playerOrder = { kind: 'FALL_BACK', x: Math.max(1.2, u.x - 4.5), y: u.y };
+        const destX = Math.max(1.2, u.x - 4.5);
+        u.playerOrder = { kind: 'FALL_BACK', x: destX, y: u.y };
+        u.withdrawal = { kind: 'FALL_BACK', x: destX, y: u.y };
       } else if (order.kind === 'MOVE') {
         u.playerOrder = { kind: 'MOVE', x: Number(order.x), y: Number(order.y) };
+        u.withdrawal = null;
       } else if (order.kind === 'FOCUS') {
         u.playerOrder = {
           kind: 'FOCUS',
@@ -383,10 +669,14 @@ export class BattleEngine {
           x: order.x != null ? Number(order.x) : null,
           y: order.y != null ? Number(order.y) : null,
         };
+        u.withdrawal = null;
       } else {
         continue;
       }
       appliedIds.push(u.id);
+    }
+    if (order.kind === 'FALL_BACK' && appliedIds.length > 0) {
+      this.emitEvent('banner', { key: 'banner.withdraw_order', faction: FACTIONS.HAN, kind: 'FALL_BACK' });
     }
     return appliedIds;
   }
@@ -425,6 +715,7 @@ export class BattleEngine {
 
     wall.collapsed = true;
     this.walls.delete(key);
+    this._wallByIdx[row * GRID_COLS + col] = null;
     this.stage.grid[row][col] = TERRAIN.RUBBLE;
     this.ladders = this.ladders.filter((l) => l.col !== col || l.row !== row);
     for (const u of this.units) {
@@ -441,7 +732,7 @@ export class BattleEngine {
     this.addMomentum(12);
     this._forEachNearbyUnit(col + 0.5, row + 0.5, 4.0, (ally) => {
       if (ally.alive && !ally.routed && ally.faction === FACTIONS.CHU) {
-        this.applyMoraleDamage(ally, 12, col + 0.5, row + 0.5);
+        this.applyMoraleDamage(ally, 8, col + 0.5, row + 0.5, { isNeighbour: true, reason: 'losses' });
       }
     });
     return true;
@@ -478,8 +769,8 @@ export class BattleEngine {
   }
 
   getTerrainAt(x, y) {
-    const c = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(x)));
-    const r = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(y)));
+    const c = x < 0 ? 0 : x >= GRID_COLS ? GRID_COLS - 1 : x | 0;
+    const r = y < 0 ? 0 : y >= GRID_ROWS ? GRID_ROWS - 1 : y | 0;
     return this.stage.grid[r][c];
   }
 
@@ -509,8 +800,8 @@ export class BattleEngine {
 
   // Returns true when height difference or an intervening wall/shut gate blocks melee combat.
   isMeleeBlocked(attacker, defender) {
-    const attackerOnWall = this.isOnWall(attacker);
-    const defenderOnWall = this.isOnWall(defender);
+    const attackerOnWall = attacker._isOnWall ?? this.isOnWall(attacker);
+    const defenderOnWall = defender._isOnWall ?? this.isOnWall(defender);
     if (attackerOnWall !== defenderOnWall) return true;
 
     const ac = Math.floor(attacker.x);
@@ -720,6 +1011,8 @@ export class BattleEngine {
   }
 
   _ensureConnectivity() {
+    if (!this._connectivityDirty && this._connectivityKey !== '') return;
+    this._connectivityDirty = false;
     this._rebuildEdgeMaps();
     const key = this.getConnectivitySignature();
     if (key === this._connectivityKey) return;
@@ -780,12 +1073,19 @@ export class BattleEngine {
 
   _getGoalFlowField(goalX, goalY, unitType, allowIntactGates, allowIntactGateGoal, stopInRange) {
     this._ensureConnectivity();
-    const gc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(goalX)));
-    const gr = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(goalY)));
+    const gc = goalX < 0 ? 0 : goalX >= GRID_COLS ? GRID_COLS - 1 : goalX | 0;
+    const gr = goalY < 0 ? 0 : goalY >= GRID_ROWS ? GRID_ROWS - 1 : goalY | 0;
     const isFoot = Boolean(UNIT_STATS[unitType]?.isFoot);
     const isArcher = unitType === UNIT_TYPES.ARCHER;
     const rangeTag = stopInRange > 0 ? Math.round(stopInRange * 10) : 0;
-    const key = `${gc},${gr},${isArcher ? 2 : isFoot ? 1 : 0},${allowIntactGates ? 1 : 0},${allowIntactGateGoal ? 1 : 0},${rangeTag}`;
+    const roleTag = isArcher ? 2 : isFoot ? 1 : 0;
+    const key =
+      (gc << 20) |
+      (gr << 15) |
+      (roleTag << 12) |
+      ((allowIntactGates ? 1 : 0) << 11) |
+      ((allowIntactGateGoal ? 1 : 0) << 10) |
+      (rangeTag & 1023);
     const cached = this._flowCache.get(key);
     if (cached) return cached;
 
@@ -866,19 +1166,29 @@ export class BattleEngine {
   }
 
   // Computes the next passable waypoint toward (goalX, goalY), or null if unreachable.
-  findNextWaypoint(startX, startY, goalX, goalY, unitType, options = false) {
-    const opts = typeof options === 'boolean' ? { allowIntactGateGoal: options } : (options || {});
+  findNextWaypoint(startX, startY, goalX, goalY, unitType, options = false, allowIntactGatesArg = false, stopInRangeArg = 0) {
+    let allowIntactGateGoal = false;
+    let allowIntactGates = false;
+    let stopInRange = 0;
+    if (typeof options === 'boolean') {
+      allowIntactGateGoal = options;
+      allowIntactGates = Boolean(allowIntactGatesArg);
+      stopInRange = stopInRangeArg > 0 ? stopInRangeArg : 0;
+    } else if (options) {
+      allowIntactGateGoal = Boolean(options.allowIntactGateGoal);
+      allowIntactGates = Boolean(options.allowIntactGates);
+      stopInRange = options.stopInRange > 0 ? options.stopInRange : 0;
+    }
     const sc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(startX)));
     const sr = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(startY)));
     const startIdx = sr * GRID_COLS + sc;
-    const stopInRange = opts.stopInRange > 0 ? opts.stopInRange : 0;
 
     const flow = this._getGoalFlowField(
       goalX,
       goalY,
       unitType,
-      Boolean(opts.allowIntactGates),
-      Boolean(opts.allowIntactGateGoal),
+      allowIntactGates,
+      allowIntactGateGoal,
       stopInRange
     );
 
@@ -975,6 +1285,7 @@ export class BattleEngine {
         const d = Math.hypot(po.x - u.x, po.y - u.y);
         if (d <= 0.45) {
           u.playerOrder = po.kind === 'FALL_BACK' ? { kind: 'HOLD' } : null;
+          u.withdrawal = null;
         } else {
           return { kind: 'REPOSITION', x: po.x, y: po.y, dist: d };
         }
@@ -1017,8 +1328,8 @@ export class BattleEngine {
     // Han Engineers bridge moats blocking approach, then sap reachable outer walls or gates.
     if (u.faction === FACTIONS.HAN && u.type === UNIT_TYPES.ENGINEER) {
       const adjacentEnemy = this._activeChu.find(
-        (e) => e.alive && !e.routed && !e.concealed && this.isOnWall(e) === this.isOnWall(u) && Math.hypot(e.x - u.x, e.y - u.y) <= 1.25
-      );
+          (e) => e.alive && !e.routed && !e.concealed && (e._isOnWall ?? this.isOnWall(e)) === (u._isOnWall ?? this.isOnWall(u)) && Math.hypot(e.x - u.x, e.y - u.y) <= 1.25
+        );
       if (!adjacentEnemy) {
         let bestStruct = null;
         let bestStructDist = Infinity;
@@ -1111,6 +1422,27 @@ export class BattleEngine {
       if (bestArt) return bestArt;
     }
 
+    // Han Siege Trains march straight to the breakthrough zone (battering gates if blocked)
+    if (u.isSiegeTrain && this.objective.targetPos) {
+      const tp = this.objective.targetPos;
+      if (!this.canUnitReach(u, tp.col, tp.row, false) && intactGates.length > 0) {
+        let nearestGate = null;
+        let bestDist = Infinity;
+        for (const g of intactGates) {
+          if (!this.hasReachableAdjacent(u, g.col, g.row, false)) continue;
+          const d = Math.hypot(g.col + 0.5 - u.x, g.row + 0.5 - u.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearestGate = g;
+          }
+        }
+        if (nearestGate) {
+          return { kind: 'GATE', gate: nearestGate, x: nearestGate.col + 0.5, y: nearestGate.row + 0.5, dist: bestDist };
+        }
+      }
+      return { kind: 'FLAG', x: tp.x, y: tp.y, dist: Math.hypot(tp.x - u.x, tp.y - u.y) };
+    }
+
     // Han Siege Rams prioritize reachable intact gates above all else
     if (u.faction === FACTIONS.HAN && u.type === UNIT_TYPES.SIEGE_RAM && intactGates.length > 0) {
       let nearestGate = null;
@@ -1152,7 +1484,12 @@ export class BattleEngine {
 
       const dx = e.x - u.x;
       const dy = e.y - u.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
+      const distSq = dx * dx + dy * dy;
+      if (bestScore > -Infinity) {
+        const threshold = (5.0 - bestScore) / 2.2;
+        if (threshold > 0 && distSq >= threshold * threshold) continue;
+      }
+      const dist = Math.sqrt(distSq);
       let score = -dist * 2.2;
 
       if (stats.isMounted && !stats.isRanged && (e.type === UNIT_TYPES.ARCHER || UNIT_STATS[e.type]?.isArtillery || e.type === UNIT_TYPES.SIEGE_RAM)) {
@@ -1167,11 +1504,21 @@ export class BattleEngine {
       if (u.faction === FACTIONS.CHU && this.doctrine.id === 'XIANG_YU_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) {
         score += 3.5;
       }
+      if (u.faction === FACTIONS.HAN && e.isCommander) {
+        score += 4.5;
+      }
 
       if (score > bestScore) {
         bestScore = score;
         bestEnemy = { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist };
       }
+    }
+
+    if (u.faction === FACTIONS.HAN && u.playerOrder?.kind === 'HOLD') {
+      if (bestEnemy && bestEnemy.dist <= effectiveRange) {
+        return bestEnemy;
+      }
+      return null;
     }
 
     // Ladder bearing foot soldiers march to intact outer walls when gates block or parapet foes hold walls.
@@ -1213,6 +1560,28 @@ export class BattleEngine {
       }
     }
 
+    // Han foot stormers near an advancing Siege Tower shelter behind it until it docks.
+    if (u.faction === FACTIONS.HAN && stats.isFoot && !stats.isRanged && !u.hasLadder && !u.isSiegeTrain && this._hasSiegeTowers && intactGates.length > 0 && !bestEnemy) {
+      let nearestTower = null;
+      let nearestTowerDist = 4.8;
+      for (let i = 0; i < this._activeHan.length; i++) {
+        const ally = this._activeHan[i];
+        if (!ally.alive || ally.routed || ally.type !== UNIT_TYPES.SIEGE_TOWER || ally.dockedWall) continue;
+        const d = Math.hypot(ally.x - u.x, ally.y - u.y);
+        if (d < nearestTowerDist) {
+          nearestTowerDist = d;
+          nearestTower = ally;
+        }
+      }
+      if (nearestTower) {
+        const ex = Math.max(0.6, nearestTower.x - 1.15);
+        const ey = nearestTower.y;
+        const d = Math.hypot(ex - u.x, ey - u.y);
+        if (d <= 0.45) return null;
+        return { kind: 'FLAG', x: ex, y: ey, dist: d };
+      }
+    }
+
     // If Han melee unit has no reachable enemy and intact gates remain, attack nearest reachable gate
     if (u.faction === FACTIONS.HAN && !stats.isRanged && intactGates.length > 0 && !bestEnemy) {
       let nearestGate = null;
@@ -1230,14 +1599,38 @@ export class BattleEngine {
       }
     }
 
-    // Han units advance toward a reachable Command Flag once gates are open or defenders yield
+    // Han units target unburned granaries on BURN_GRANARIES stages when reachable
+    if (u.faction === FACTIONS.HAN && this.granaries.length > 0) {
+      let bestGran = null;
+      let bestGranDist = Infinity;
+      for (const g of this.granaries) {
+        if (g.burned) continue;
+        if (!stats.isRanged && !this.hasReachableAdjacent(u, g.col, g.row, false) && !this.canUnitReach(u, g.col, g.row, false)) continue;
+        const d = Math.hypot(g.col + 0.5 - u.x, g.row + 0.5 - u.y);
+        if (d < bestGranDist) {
+          bestGranDist = d;
+          bestGran = g;
+        }
+      }
+      if (bestGran && (!bestEnemy || bestGranDist <= effectiveRange + 1.2 || bestEnemy.dist > 2.4)) {
+        return { kind: 'GRANARY', granary: bestGran, x: bestGran.col + 0.5, y: bestGran.row + 0.5, dist: bestGranDist };
+      }
+    }
+
+    // Han units advance toward a reachable objective strongpoint or Command Flag once gates are open or defenders yield
     const anyGateBreached = intactGates.length < this.stage.gates.length || this.stage.gates.length === 0;
-    const fc = this.stage.flagPos.col;
-    const fr = this.stage.flagPos.row;
+    const goalTile =
+      this.objective.type === OBJECTIVE_TYPES.HOLD_POINT && this.objective.holdPoint
+        ? this.objective.holdPoint
+        : this.objective.type === OBJECTIVE_TYPES.ESCORT_TRAIN && this.objective.targetPos
+          ? this.objective.targetPos
+          : this.stage.flagPos;
+    const fc = goalTile.col;
+    const fr = goalTile.row;
     const canReachFlag = stats.isRanged || (uComp !== -1 && comp[fr * GRID_COLS + fc] === uComp);
-    if (u.faction === FACTIONS.HAN && canReachFlag && (anyGateBreached || !bestEnemy)) {
-      const flagX = this.stage.flagPos.col + 0.5;
-      const flagY = this.stage.flagPos.row + 0.5;
+    if (u.faction === FACTIONS.HAN && canReachFlag && (anyGateBreached || !bestEnemy || this.objective.type === OBJECTIVE_TYPES.HOLD_POINT)) {
+      const flagX = fc + 0.5;
+      const flagY = fr + 0.5;
       const flagDist = Math.hypot(flagX - u.x, flagY - u.y);
       if (!bestEnemy || (flagDist < 3.0 && bestEnemy.dist > 1.8)) {
         bestEnemy = { kind: 'FLAG', x: flagX, y: flagY, dist: flagDist };
@@ -1257,18 +1650,27 @@ export class BattleEngine {
   _triggerGeneralFall(unit) {
     if (unit.type !== UNIT_TYPES.GENERAL || unit._generalFellEmitted) return;
     unit._generalFellEmitted = true;
-    const shock = UNIT_STATS.GENERAL.fallMoraleShock || 26;
+    const shock = Math.min(22, UNIT_STATS.GENERAL.fallMoraleShock || 22);
     this.emitCallout('callout.general_fall', unit.x, unit.y - 0.4, PALETTE.moraleLow);
     this._forEachNearbyUnit(unit.x, unit.y, 5.5, (ally) => {
       if (!ally.alive || ally.routed || ally.faction !== unit.faction || ally.id === unit.id) return;
       if (Math.hypot(ally.x - unit.x, ally.y - unit.y) <= 5.5) {
-        this.applyMoraleDamage(ally, shock, unit.x, unit.y);
+        this.applyMoraleDamage(ally, shock, unit.x, unit.y, { isNeighbour: true, reason: 'general_down' });
       }
     });
   }
 
-  applyMoraleDamage(target, amount, sourceX, sourceY) {
-    if (!target.alive || target.routed) return;
+  applyMoraleDamage(target, amount, sourceX, sourceY, meta = null) {
+    if (!target.alive || target.routed || target.isSiegeTrain) return;
+    const isNeighbour = Boolean(meta?.isNeighbour);
+    const reason = meta?.reason || (isNeighbour ? 'losses' : target._lastAttackReason || 'losses');
+
+    if (!isNeighbour) {
+      target._attackedSelf = true;
+      target._lastAttackedTick = this.tick;
+      if (meta?.reason) target._lastAttackReason = meta.reason;
+    }
+
     if (target._generalAura) {
       amount *= 1 - UNIT_STATS.GENERAL.auraMoraleResist;
     }
@@ -1277,23 +1679,80 @@ export class BattleEngine {
       return;
     }
 
-    target.morale = Math.max(0, target.morale - amount);
-    if (target.morale <= 0) {
-      target.routed = true;
-      target.concealed = false;
-      this.emitCallout('callout.routed', target.x, target.y - 0.35, PALETTE.moraleLow);
-      this.emitEvent('rout', { unit: target, sourceX, sourceY });
-      if (target.faction === FACTIONS.CHU) this.addMomentum(8);
-      this._triggerGeneralFall(target);
-
-      // Localized morale penalty to nearby allies (routing cascade)
-      this._forEachNearbyUnit(target.x, target.y, 2.7, (ally) => {
-        if (!ally.alive || ally.routed || ally.faction !== target.faction || ally.id === target.id) return;
-        if (Math.hypot(ally.x - target.x, ally.y - target.y) <= 2.6) {
-          this.applyMoraleDamage(ally, 12, target.x, target.y);
+    if (isNeighbour) {
+      const log = target._neighbourLosses || (target._neighbourLosses = []);
+      let write = 0;
+      let used = 0;
+      for (let i = 0; i < log.length; i++) {
+        if (this.tick - log[i].tick <= NEIGHBOUR_MORALE_WINDOW_TICKS) {
+          log[write++] = log[i];
+          used += log[i].amount;
         }
-      });
+      }
+      log.length = write;
+      const room = Math.max(0, NEIGHBOUR_MORALE_CAP_5S - used);
+      amount = Math.min(amount, room);
+      if (amount <= 0) return;
+      log.push({ tick: this.tick, amount });
     }
+
+    const enterWaver = Math.max(WAVERING_FLOOR + 4, target.maxMorale * WAVERING_ENTER_RATIO);
+    const isHealthy = target.hp > target.maxHp * 0.6;
+    if (isHealthy && (isNeighbour || !target._attackedSelf)) {
+      target.morale = Math.max(WAVERING_FLOOR, target.morale - amount);
+      if (target.morale <= enterWaver) target.wavering = true;
+      return;
+    }
+
+    target.morale = Math.max(0, target.morale - amount);
+    if (target.morale > 0) {
+      if (target.morale <= enterWaver) target.wavering = true;
+      return;
+    }
+
+    const total = this.initialCounts[target.faction] || 1;
+    if (total >= 7 && !meta?.forceRout) {
+      const maxIn3s = Math.max(1, Math.floor(total * ARMY_ROUT_MAX_PCT_3S));
+      const rTicks = this._routTicks[target.faction];
+      let write = 0;
+      for (let i = 0; i < rTicks.length; i++) {
+        if (this.tick - rTicks[i] <= ARMY_ROUT_WINDOW_TICKS) {
+          rTicks[write++] = rTicks[i];
+        }
+      }
+      rTicks.length = write;
+      if (rTicks.length >= maxIn3s) {
+        target.morale = 10;
+        target.wavering = true;
+        return;
+      }
+    }
+
+    if (target.isCommander && target.hp > target.maxHp * 0.25 && !meta?.forceRout) {
+      target.morale = WAVERING_FLOOR;
+      target.wavering = true;
+      return;
+    }
+
+    target.routed = true;
+    target.wavering = false;
+    target.withdrawal = null;
+    target.concealed = false;
+    target.routReason = reason;
+    target.routedTicks = 0;
+    this._routTicks[target.faction].push(this.tick);
+    this.emitCallout(`callout.routed_${reason}`, target.x, target.y - 0.35, PALETTE.moraleLow);
+    this.emitEvent('rout', { unit: target, sourceX, sourceY, reason });
+    if (target.faction === FACTIONS.CHU) this.addMomentum(8);
+    this._triggerGeneralFall(target);
+
+    // Localized morale penalty to nearby allies (capped over 5s)
+    this._forEachNearbyUnit(target.x, target.y, 2.7, (ally) => {
+      if (!ally.alive || ally.routed || ally.faction !== target.faction || ally.id === target.id) return;
+      if (Math.hypot(ally.x - target.x, ally.y - target.y) <= 2.6) {
+        this.applyMoraleDamage(ally, 7, target.x, target.y, { isNeighbour: true, reason: 'losses' });
+      }
+    });
   }
 
   resolveAttack(attacker, target) {
@@ -1340,6 +1799,7 @@ export class BattleEngine {
         structureDamage: (stats.structureDamage || 95) * generalAtkMult,
         moraleShock: stats.moraleShock || 22,
         splashFriendly: true,
+        attackerType: attacker.type,
       });
       this.emitEvent('stoneLaunch', { fromX: attacker.x, fromY: attacker.y, toX: target.x, toY: target.y, faction: attacker.faction });
       if (attacker.ammo === 0) {
@@ -1351,6 +1811,29 @@ export class BattleEngine {
     if (target.kind === 'WALL' && attacker.type === UNIT_TYPES.ENGINEER) {
       const sapDmg = (stats.wallSapDamage || 38) * generalAtkMult * (attacker.deathGround ? DEATH_GROUND_BUFF.atkMult : 1);
       this.damageWall(target.wall.col, target.wall.row, sapDmg);
+      return;
+    }
+
+    if (target.kind === 'GRANARY') {
+      const gran = target.granary;
+      if (!gran || gran.burned) return;
+      const granRoleMult = stats.isEngineer ? 2.0 : stats.isRanged ? 0.85 : stats.isMounted ? 0.45 : 1.35;
+      let dmg = stats.atk * granRoleMult * generalAtkMult * this._pacing.DMG_MULT;
+      if (stats.isRanged && this.walls.size > 0 && this.getActiveGates().length === this.stage.gates.length && this.stage.gates.length > 0) {
+        dmg *= 0.25;
+      }
+      if (attacker.deathGround) dmg *= DEATH_GROUND_BUFF.atkMult;
+      gran.hp = Math.max(0, gran.hp - dmg);
+      if (stats.isRanged) {
+        this.emitEvent('arrow', { fromX: attacker.x, fromY: attacker.y, toX: target.x, toY: target.y, faction: attacker.faction });
+      } else {
+        this.emitEvent('hit', { attacker, defender: { x: target.x, y: target.y, faction: FACTIONS.CHU }, dmg, isRanged: false, isFlank: false });
+      }
+      if (gran.hp <= 0 && !gran.burned) {
+        gran.burned = true;
+        this.emitCallout('callout.granary_burned', gran.col + 0.5, gran.row + 0.2, '#d96b27');
+        this.addMomentum(10);
+      }
       return;
     }
 
@@ -1368,10 +1851,10 @@ export class BattleEngine {
         this.emitCallout('callout.gate_breached', gate.col + 0.5, gate.row + 0.2, '#e2a354');
         this.addMomentum(12);
 
-        // Losing a City Gate causes heavy morale shock to Chu defenders
+        // Losing a City Gate shocks defenders near the gate
         for (const u of this.units) {
-          if (u.alive && !u.routed && u.faction === FACTIONS.CHU) {
-            this.applyMoraleDamage(u, 18, gate.col + 0.5, gate.row + 0.5);
+          if (u.alive && !u.routed && u.faction === FACTIONS.CHU && Math.hypot(u.x - (gate.col + 0.5), u.y - (gate.row + 0.5)) <= 7.5) {
+            this.applyMoraleDamage(u, 12, gate.col + 0.5, gate.row + 0.5, { isNeighbour: true, reason: 'gate_lost' });
           }
         }
       }
@@ -1401,6 +1884,7 @@ export class BattleEngine {
       hits.sort((a, b) => a.proj - b.proj);
       const maxTargets = stats.pierceMaxTargets || 4;
       const falloffs = [1.0, 0.85, 0.7, 0.55];
+      const inFile = hits.length >= 2;
       for (let i = 0; i < Math.min(maxTargets, hits.length); i++) {
         const hitUnit = hits[i].unit;
         const defStats = UNIT_STATS[hitUnit.type];
@@ -1408,13 +1892,30 @@ export class BattleEngine {
         let bdmg = stats.atk * falloffs[i] * generalAtkMult * this.getCoverMult(attacker, hitUnit);
         bdmg *= TERRAIN_CONFIG[terrainA].archerDmgMult || 1.0;
         bdmg *= TERRAIN_CONFIG[terrainD].arrowDmgMult || 1.0;
+        const counterMult = getCounterMultiplier(attacker.type, hitUnit.type, { inFile, dist });
+        bdmg *= counterMult;
+        if (dist < 1.8 && hitUnit.type !== UNIT_TYPES.SIEGE_TOWER && hitUnit.type !== UNIT_TYPES.GENERAL) {
+          bdmg *= 0.25;
+        }
+        let shieldBlock = 1.0;
+        if (defStats.frontalArrowReduction >= 0.45) {
+          const hitAngle = Math.atan2(hitUnit.y - attacker.y, hitUnit.x - attacker.x);
+          let aDiff = Math.abs(hitAngle - hitUnit.facing);
+          if (aDiff > Math.PI) aDiff = Math.PI * 2 - aDiff;
+          if (aDiff >= 1.95) {
+            shieldBlock = 1 - defStats.frontalArrowReduction * 0.85;
+            bdmg *= shieldBlock;
+          }
+        }
         if (attacker.deathGround) bdmg *= DEATH_GROUND_BUFF.atkMult;
-        bdmg = Math.max(6, bdmg - defStats.armor * 0.45);
+        const atkStam = this.getStaminaEffects(attacker);
+        const dmgScale = this._pacing.RANGED_DMG_MULT ?? this._pacing.DMG_MULT;
+        bdmg = Math.max(shieldBlock < 1 ? 2 : 6, bdmg - defStats.armor * 0.45) * dmgScale * atkStam.dmgMult;
         if (hitUnit.deathGround) bdmg *= DEATH_GROUND_BUFF.dmgTakenMult;
         hitUnit.hp = Math.max(0, hitUnit.hp - bdmg);
         hitUnit.hitFlash = 0.2;
-        this.emitEvent('hit', { attacker, defender: hitUnit, dmg: bdmg, isRanged: true, isFlank: false });
-        this.applyMoraleDamage(hitUnit, (stats.moraleShock || 14) * falloffs[i], attacker.x, attacker.y);
+        this.emitEvent('hit', { attacker, defender: hitUnit, dmg: bdmg, isRanged: true, isFlank: false, isCounter: counterMult >= 1.25 });
+        this.applyMoraleDamage(hitUnit, (stats.moraleShock || 14) * falloffs[i] * shieldBlock * this._pacing.MORALE_SHOCK_MULT, attacker.x, attacker.y, { isNeighbour: false, reason: 'losses' });
         if (hitUnit.hp <= 0) {
           hitUnit.alive = false;
           this.emitEvent('death', { unit: hitUnit });
@@ -1455,14 +1956,18 @@ export class BattleEngine {
         dmg *= 1 - defStats.frontalArrowReduction;
       }
 
-      if (!defStats.allyArrowCoverRadius) {
+      if (defStats.isFoot) {
         let bestShieldCover = 0;
+        const ownCover = defStats.allyArrowCoverReduction || 0;
         this._forEachNearbyUnit(defender.x, defender.y, 1.8, (ally) => {
-          if (!ally.alive || ally.routed || ally.faction !== defender.faction) return;
-          const allyCover = UNIT_STATS[ally.type]?.allyArrowCoverRadius || 0;
+          if (!ally.alive || ally.routed || ally.faction !== defender.faction || ally.id === defender.id) return;
+          const allyStats = UNIT_STATS[ally.type];
+          const allyCover = allyStats?.allyArrowCoverRadius || 0;
           if (!allyCover) return;
+          const allyRed = allyStats.allyArrowCoverReduction || 0;
+          if (allyRed <= ownCover) return;
           if (Math.hypot(ally.x - defender.x, ally.y - defender.y) <= allyCover) {
-            bestShieldCover = Math.max(bestShieldCover, UNIT_STATS[ally.type].allyArrowCoverReduction || 0);
+            bestShieldCover = Math.max(bestShieldCover, allyRed);
           }
         });
         if (bestShieldCover > 0) {
@@ -1472,6 +1977,9 @@ export class BattleEngine {
 
       if (target.dist < 1.35) {
         dmg *= stats.meleePenalty ?? 0.5;
+      }
+      if (attacker.type === UNIT_TYPES.ARCHER && defStats.armor >= 5) {
+        dmg = Math.max(4, dmg - defStats.armor * 0.4);
       }
 
       this.emitEvent('arrow', {
@@ -1487,6 +1995,7 @@ export class BattleEngine {
       }
 
       if (stats.isMounted) {
+        if (terrainA === TERRAIN.FORD) dmg *= 0.72;
         if (isFlankOrRear) {
           dmg *= stats.flankDamageMult;
           moraleShock *= stats.flankMoraleShockMult;
@@ -1513,6 +2022,10 @@ export class BattleEngine {
       dmg *= DEATH_GROUND_BUFF.dmgTakenMult;
     }
 
+    const counterMult = getCounterMultiplier(attacker.type, defender.type, { dist: target.dist });
+    dmg *= counterMult;
+    if (counterMult >= 1.25) moraleShock *= 1.15;
+
     if (attacker.ambushShockReady) {
       moraleShock += 18;
       dmg *= 1.25;
@@ -1522,11 +2035,22 @@ export class BattleEngine {
       dmg *= 0.65;
     }
 
+    const atkStam = this.getStaminaEffects(attacker);
+    const dmgScale = stats.isRanged ? (this._pacing.RANGED_DMG_MULT ?? this._pacing.DMG_MULT) : this._pacing.DMG_MULT;
+    dmg *= dmgScale * atkStam.dmgMult;
+    if (defender.isCommander && this.stage.campaign && this.phase !== BATTLE_PHASES.KEEP_STORM) {
+      dmg *= 0.35;
+    }
+    moraleShock *= this._pacing.MORALE_SHOCK_MULT;
+
     defender.hp = Math.max(0, defender.hp - dmg);
     defender.hitFlash = 0.2;
-    this.emitEvent('hit', { attacker, defender, dmg, isRanged: stats.isRanged, isFlank: isFlankOrRear });
+    this.emitEvent('hit', { attacker, defender, dmg, isRanged: stats.isRanged, isFlank: isFlankOrRear, isCounter: counterMult >= 1.25 });
 
-    this.applyMoraleDamage(defender, moraleShock, attacker.x, attacker.y);
+    this.applyMoraleDamage(defender, moraleShock, attacker.x, attacker.y, {
+      isNeighbour: false,
+      reason: isFlankOrRear ? 'flanked' : 'losses',
+    });
 
     if (defender.hp <= 0) {
       defender.alive = false;
@@ -1536,7 +2060,7 @@ export class BattleEngine {
       this._forEachNearbyUnit(defender.x, defender.y, 2.5, (ally) => {
         if (!ally.alive || ally.routed || ally.faction !== defender.faction) return;
         if (Math.hypot(ally.x - defender.x, ally.y - defender.y) <= 2.3) {
-          this.applyMoraleDamage(ally, 9, defender.x, defender.y);
+          this.applyMoraleDamage(ally, 6, defender.x, defender.y, { isNeighbour: true, reason: 'losses' });
         }
       });
     }
@@ -1553,8 +2077,16 @@ export class BattleEngine {
     return crosses ? WALL_COVER_MULT : 1;
   }
 
+  getStaminaEffects(u) {
+    const s = u?.stamina ?? STAMINA.MAX;
+    if (s < STAMINA.EXHAUSTED_THRESHOLD) return { dmgMult: 0.72, cooldownMult: 1.4, speedMult: 0.8 };
+    if (s < STAMINA.WINDED_THRESHOLD) return { dmgMult: 0.86, cooldownMult: 1.22, speedMult: 0.9 };
+    if (s >= 80) return { dmgMult: 1.08, cooldownMult: 0.96, speedMult: 1.02 };
+    return { dmgMult: 1.0, cooldownMult: 1.0, speedMult: 1.0 };
+  }
+
   getSpeedMult(u) {
-    let mult = 1;
+    let mult = this.getStaminaEffects(u).speedMult;
     if (this.stratagems.nightRaidTimer > 0 && u.faction === FACTIONS.HAN) {
       mult *= 1.35;
     }
@@ -1566,18 +2098,32 @@ export class BattleEngine {
         }
       }
     }
+    if (u.isSiegeTrain) {
+      mult *= 0.44;
+      for (let i = 0; i < this._activeChu.length; i++) {
+        const e = this._activeChu[i];
+        if (!e.alive || e.routed) continue;
+        if (e.x >= u.x - 0.5 && Math.hypot(e.x - u.x, e.y - u.y) <= 3.8) {
+          mult *= 0.15;
+          break;
+        }
+      }
+    }
     return mult;
   }
 
   _stepGates() {
     const dt = this.fixedDt;
     for (const g of this.stage.gates) {
+      const wasOpen = (g.sallyOpenTimer || 0) > 0;
       const occupied = this.units.some((u) => u.alive && !u.fled && Math.floor(u.x) === g.col && Math.floor(u.y) === g.row);
       g.sallyOpenTimer = Math.max(0, (g.sallyOpenTimer || 0) - dt);
       if (occupied && !g.breached && g.sallyOpenTimer <= dt) {
         g.sallyOpenTimer = dt * 3;
       }
       g.sallyCooldown = Math.max(0, (g.sallyCooldown || 0) - dt);
+      const isOpenNow = g.sallyOpenTimer > 0;
+      if (wasOpen !== isOpenNow) this._connectivityDirty = true;
       if (g.breached || g.sallyOpenTimer > 0 || g.sallyCooldown > 0) continue;
 
       const gateKey = `${g.col},${g.row}`;
@@ -1592,6 +2138,7 @@ export class BattleEngine {
       if (!wantsCross) continue;
       g.sallyOpenTimer = SALLY_OPEN_SEC;
       g.sallyCooldown = SALLY_COOLDOWN_SEC;
+      this._connectivityDirty = true;
       this.emitCallout('callout.gate_sally', g.col + 0.5, g.row + 0.2, PALETTE.chuAccent);
     }
   }
@@ -1625,12 +2172,12 @@ export class BattleEngine {
   }
 
   _applySeparation(u, vx, vy) {
-    const uOnWall = this.isOnWall(u);
+    const uOnWall = u._isOnWall ?? this.isOnWall(u);
     const minSep = 0.52;
     const minSepSq = minSep * minSep;
     this._forEachNearbyUnit(u.x, u.y, 0.75, (other) => {
       if (other.id === u.id || !other.alive || other.fled) return;
-      if (this.isOnWall(other) !== uOnWall) return;
+      if ((other._isOnWall ?? this.isOnWall(other)) !== uOnWall) return;
       const sx = u.x - other.x;
       const sy = u.y - other.y;
       const sdSq = sx * sx + sy * sy;
@@ -1641,7 +2188,9 @@ export class BattleEngine {
         vy += (sy / sd) * push;
       }
     });
-    return { vx, vy };
+    this._sepOut.vx = vx;
+    this._sepOut.vy = vy;
+    return this._sepOut;
   }
 
   _getRoutedFlowField(faction, unitType) {
@@ -1709,7 +2258,47 @@ export class BattleEngine {
     return result;
   }
 
+  _tryRallyRouted(u, dt) {
+    u.routedTicks = (u.routedTicks || 0) + 1;
+    if (u.hp < u.maxHp * RALLY_MIN_HP_RATIO || (u.rallyCount || 0) >= 2) return false;
+    if (u.x < 1.4 || u.x > GRID_COLS - 1.4 || u.y < 1.4 || u.y > GRID_ROWS - 1.4) return false;
+    if (u.hitFlash > 0) return false;
+
+    let enemyNear = false;
+    let allyNear = 0;
+    let generalNear = false;
+    this._forEachNearbyUnit(u.x, u.y, 5.5, (other) => {
+      if (!other.alive || other.routed || other.fled) return;
+      const d = Math.hypot(other.x - u.x, other.y - u.y);
+      if (other.faction !== u.faction) {
+        if (d <= RALLY_CLEAR_DIST) enemyNear = true;
+      } else {
+        if (d <= 3.5) allyNear++;
+        if (other.type === UNIT_TYPES.GENERAL && d <= 5.5) generalNear = true;
+      }
+    });
+    if (enemyNear) return false;
+
+    const rate = 4.5 + (generalNear ? 4.0 : 0) + (allyNear >= 2 ? 2.0 : 0);
+    u.morale = Math.min(u.maxMorale, u.morale + rate * dt);
+    if (u.routedTicks >= 60 && u.morale >= RALLY_THRESHOLD) {
+      u.routed = false;
+      u.fled = false;
+      u.wavering = false;
+      u.routReason = null;
+      u.rallyCount = (u.rallyCount || 0) + 1;
+      this.emitEvent('rally', { unit: u });
+      this.emitCallout('callout.rallied', u.x, u.y - 0.35, u.faction === FACTIONS.HAN ? PALETTE.hanAccent : PALETTE.chuAccent);
+      return true;
+    }
+    return false;
+  }
+
   _stepRoutedUnit(u, stats, dt) {
+    if (this._tryRallyRouted(u, dt)) {
+      u.isMoving = false;
+      return;
+    }
     const fleeSpeed = stats.speed * 1.15;
     const curC = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x)));
     const curR = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.y)));
@@ -1869,6 +2458,20 @@ export class BattleEngine {
           if (eng.hp <= 0) eng.alive = false;
         }
       }
+      const granWallShield =
+        this.walls.size > 0 && this.getActiveGates().length === this.stage.gates.length && this.stage.gates.length > 0
+          ? 0.12
+          : 1.0;
+      for (const gran of this.granaries) {
+        if (gran.burned) continue;
+        if (Math.hypot(gran.col + 0.5 - ix, gran.row + 0.5 - iy) <= 1.3) {
+          gran.hp = Math.max(0, gran.hp - p.structureDamage * 0.85 * granWallShield);
+          if (gran.hp <= 0) {
+            gran.burned = true;
+            this.emitCallout('callout.granary_burned', gran.col + 0.5, gran.row + 0.2, '#d96b27');
+          }
+        }
+      }
     }
 
     const r = p.splashRadius || 0.75;
@@ -1881,12 +2484,13 @@ export class BattleEngine {
       const falloff = Math.max(0.35, 1 - (d / r) * 0.65);
       const defStats = UNIT_STATS[target.type];
       const friendMult = isFriendly ? 0.55 : 1.0;
-      let dmg = Math.max(6, (p.atk - defStats.armor * 0.3) * falloff * friendMult);
+      const counterMult = !isFriendly && p.attackerType ? getCounterMultiplier(p.attackerType, target.type) : 1.0;
+      let dmg = Math.max(6, (p.atk - defStats.armor * 0.3) * falloff * friendMult * counterMult) * this._pacing.DMG_MULT;
       if (target.deathGround) dmg *= DEATH_GROUND_BUFF.dmgTakenMult;
       target.hp = Math.max(0, target.hp - dmg);
       target.hitFlash = 0.22;
-      this.emitEvent('hit', { attacker: null, defender: target, dmg, isRanged: true, isFlank: false });
-      this.applyMoraleDamage(target, (p.moraleShock || 14) * falloff * friendMult, ix, iy);
+      this.emitEvent('hit', { attacker: null, defender: target, dmg, isRanged: true, isFlank: false, isCounter: counterMult >= 1.25 });
+      this.applyMoraleDamage(target, (p.moraleShock || 14) * falloff * friendMult * this._pacing.MORALE_SHOCK_MULT, ix, iy, { isNeighbour: false, reason: 'losses' });
       if (target.hp <= 0) {
         target.alive = false;
         this.emitEvent('death', { unit: target });
@@ -1903,7 +2507,10 @@ export class BattleEngine {
 
     if (u.type === UNIT_TYPES.ENGINEER && this.moats.size > 0) {
       for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const m = this.moats.get(`${uc + dc},${ur + dr}`);
+        const mc = uc + dc;
+        const mr = ur + dr;
+        if (mc < 0 || mc >= GRID_COLS || mr < 0 || mr >= GRID_ROWS) continue;
+        const m = this._moatByIdx[mr * GRID_COLS + mc];
         if (m && !m.bridged) {
           m.fillProgress += dt * (stats.moatFillRate || 1.0);
           if (m.fillProgress >= m.fillNeeded) {
@@ -1922,7 +2529,8 @@ export class BattleEngine {
       for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const wc = uc + dc;
         const wr = ur + dr;
-        const w = this.walls.get(`${wc},${wr}`);
+        if (wc < 0 || wc >= GRID_COLS || wr < 0 || wr >= GRID_ROWS) continue;
+        const w = this._wallByIdx[wr * GRID_COLS + wc];
         if (!w || w.collapsed) continue;
         const occupied = this.units.some(
           (other) => other.alive && other.dockedWall && other.dockedWall.col === wc && other.dockedWall.row === wr
@@ -1937,11 +2545,12 @@ export class BattleEngine {
       }
     }
 
-    if (u.hasLadder && this.stage.grid[ur][uc] !== TERRAIN.WALL) {
+    if (u.hasLadder && this.walls.size > 0 && this.stage.grid[ur][uc] !== TERRAIN.WALL) {
       for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const wc = uc + dc;
         const wr = ur + dr;
-        const w = this.walls.get(`${wc},${wr}`);
+        if (wc < 0 || wc >= GRID_COLS || wr < 0 || wr >= GRID_ROWS) continue;
+        const w = this._wallByIdx[wr * GRID_COLS + wc];
         if (!w || w.collapsed) continue;
         const exists = this.ladders.some((l) => l.active && l.col === wc && l.row === wr && l.fromCol === uc && l.fromRow === ur);
         if (!exists) {
@@ -2071,7 +2680,7 @@ export class BattleEngine {
         v.hp = Math.max(0, v.hp - dmg);
         v.hitFlash = 0.2;
         this.emitEvent('hit', { attacker: null, defender: v, dmg, isRanged: true, isFlank: false });
-        this.applyMoraleDamage(v, 10, wx, wy);
+        this.applyMoraleDamage(v, 10, wx, wy, { isNeighbour: false, reason: 'losses' });
         if (v.hp <= 0) {
           v.alive = false;
           this.emitEvent('death', { unit: v });
@@ -2086,7 +2695,7 @@ export class BattleEngine {
   _stepWallEngines(dt) {
     for (const eng of this.wallEngines) {
       if (!eng.alive) continue;
-      if (!this.walls.has(`${eng.col},${eng.row}`)) {
+      if (!this._wallByIdx[eng.row * GRID_COLS + eng.col]) {
         eng.alive = false;
         continue;
       }
@@ -2208,7 +2817,8 @@ export class BattleEngine {
       const terrain = this.getTerrainAt(u.x, u.y);
       const terrainSpeed = TERRAIN_CONFIG[terrain].moveSpeedMult[speedProfileKey(u.type)] || 0.7;
       const ambushMult = u.ambushBuffTimer > 0 ? 1.5 : 1.0;
-      const moveSpeed = stats.speed * terrainSpeed * ambushMult * this.getSpeedMult(u);
+      const waverMult = u.wavering ? 0.88 : 1.0;
+      const moveSpeed = stats.speed * terrainSpeed * ambushMult * waverMult * this.getSpeedMult(u);
 
       // Routed behavior: flee toward nearest passable edge exit
       if (u.routed) {
@@ -2216,9 +2826,15 @@ export class BattleEngine {
         continue;
       }
 
-      // Passive slight morale recovery when untouched
+      // Passive morale recovery when untouched; wavering squads recover cleanly when clear of hits
       if (u.morale < u.maxMorale && u.hitFlash <= 0) {
-        u.morale = Math.min(u.maxMorale, u.morale + 0.55 * dt);
+        const untouched = this.tick - (u._lastAttackedTick ?? -999) > 45;
+        const rate = (u.wavering && untouched ? 2.2 : 0.65) + (u._generalAura ? 1.1 : 0);
+        u.morale = Math.min(u.maxMorale, u.morale + rate * dt);
+      }
+      if (u.wavering && u.morale >= Math.max(WAVERING_FLOOR + 12, u.maxMorale * WAVERING_EXIT_RATIO)) {
+        u.wavering = false;
+        this.emitCallout('callout.recovered', u.x, u.y - 0.35, u.faction === FACTIONS.HAN ? PALETTE.hanAccent : PALETTE.chuAccent);
       }
 
       if (u.faction === FACTIONS.HAN && (u.hasLadder || u.type === UNIT_TYPES.ENGINEER || u.type === UNIT_TYPES.SIEGE_TOWER)) {
@@ -2232,6 +2848,7 @@ export class BattleEngine {
       const target = this.selectTarget(u);
       if (!target) {
         u.isMoving = false;
+        this._stepStamina(u, stats, dt, false, false, terrain);
         continue;
       }
 
@@ -2244,11 +2861,13 @@ export class BattleEngine {
       const canAttackWall = target.kind === 'WALL' && u.type === UNIT_TYPES.ENGINEER;
       const actionableTarget = target.kind !== 'FLAG' && target.kind !== 'REPOSITION' && target.kind !== 'MOAT' && (target.kind !== 'WALL' || canAttackWall);
 
+      let didAttack = false;
       if (actionableTarget && inRange && aboveMinRange && !meleeBlocked) {
         u.facing = Math.atan2(target.y - u.y, target.x - u.x);
         if (u.attackTimer <= 0) {
           this.resolveAttack(u, target);
-          u.attackTimer = stats.attackCooldown;
+          u.attackTimer = stats.attackCooldown * this.getStaminaEffects(u).cooldownMult;
+          didAttack = true;
         }
         if (stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 2.1) {
           this._stepHorseArcherKite(u, target, moveSpeed, dt);
@@ -2264,24 +2883,23 @@ export class BattleEngine {
         if (target.kind !== 'REPOSITION' && u.type === UNIT_TYPES.ARCHER && terrain === TERRAIN.WALL && target.dist <= effectiveRange * 1.65) {
           u.isMoving = false;
           u.facing = Math.atan2(target.y - u.y, target.x - u.x);
+          this._stepStamina(u, stats, dt, false, false, terrain);
           continue;
         }
         if (u.type === UNIT_TYPES.TREBUCHET && target.dist < (stats.minRange || 0)) {
           u.isMoving = false;
+          this._stepStamina(u, stats, dt, false, false, terrain);
           continue;
         }
 
         const allowGateGoal = target.kind === 'GATE' || target.kind === 'WALL' || target.kind === 'MOAT';
         const allowIntactGates = u.faction === FACTIONS.CHU;
         const stopInRange = stats.isRanged && target.kind !== 'REPOSITION' && target.kind !== 'FLAG' ? effectiveRange : 0;
-        const wp = this.findNextWaypoint(u.x, u.y, target.x, target.y, u.type, {
-          allowIntactGateGoal: allowGateGoal,
-          allowIntactGates,
-          stopInRange,
-        });
+        const wp = this.findNextWaypoint(u.x, u.y, target.x, target.y, u.type, allowGateGoal, allowIntactGates, stopInRange);
 
         if (!wp) {
           u.isMoving = false;
+          this._stepStamina(u, stats, dt, false, false, terrain);
           continue;
         }
         if (u.faction === FACTIONS.CHU && wp.gatesOnPath?.length > 0) {
@@ -2296,15 +2914,118 @@ export class BattleEngine {
           const sep = this._applySeparation(u, (dx / len) * moveSpeed, (dy / len) * moveSpeed);
           this._moveWithCollision(u, sep.vx, sep.vy, dt, false);
           u.facing = Math.atan2(sep.vy, sep.vx);
-          u.isMoving = Math.hypot(u.x - u.prevX, u.y - u.prevY) > 0.002;
+          // A squad hemmed in and creeping under this step length counts as standing
+          u.isMoving = Math.hypot(u.x - u.prevX, u.y - u.prevY) >= 0.005;
         } else {
           u.isMoving = false;
         }
+        // Spearmen hurl short-range javelins at kiting horse archers while closing
+        if (
+          u.type === UNIT_TYPES.SPEARMEN &&
+          target.kind === 'UNIT' &&
+          UNIT_STATS[target.unit.type]?.kitesMelee &&
+          target.dist <= 4.0 &&
+          u.attackTimer <= 0
+        ) {
+          const javTarget = target.unit;
+          const javDmg = 24 * this._pacing.DMG_MULT * this.getStaminaEffects(u).dmgMult;
+          javTarget.hp = Math.max(0, javTarget.hp - javDmg);
+          javTarget.hitFlash = 0.2;
+          u.attackTimer = 1.6 * this.getStaminaEffects(u).cooldownMult;
+          didAttack = true;
+          this.emitEvent('arrow', { fromX: u.x, fromY: u.y, toX: javTarget.x, toY: javTarget.y, faction: u.faction });
+          this.emitEvent('hit', { attacker: u, defender: javTarget, dmg: javDmg, isRanged: true, isFlank: false, isCounter: true });
+          this.applyMoraleDamage(javTarget, 9 * this._pacing.MORALE_SHOCK_MULT, u.x, u.y, { isNeighbour: false, reason: 'losses' });
+          if (javTarget.hp <= 0) {
+            javTarget.alive = false;
+            this.emitEvent('death', { unit: javTarget });
+            this._triggerGeneralFall(javTarget);
+          }
+        }
       }
+      this._stepStamina(u, stats, dt, didAttack, u.isMoving, terrain);
     }
 
     this._stepCapture(dt);
+    this._updatePhase();
+    this._stepAntiStall();
     this._checkWinLoss();
+  }
+
+  _stepStamina(u, stats, dt, didAttack, isMoving, terrain) {
+    if (u.stamina == null) u.stamina = STAMINA.MAX;
+    let delta = 0;
+    if (didAttack) {
+      delta -= stats.isRanged ? STAMINA.DRAIN_RANGED : STAMINA.DRAIN_MELEE;
+    } else if (isMoving) {
+      const climbing = terrain === TERRAIN.WALL || terrain === TERRAIN.STAIRS || u._isOnWall;
+      delta -= climbing ? STAMINA.DRAIN_CLIMB : STAMINA.DRAIN_MOVE;
+    } else if (u.hitFlash <= 0) {
+      delta += STAMINA.RECOVER_IDLE + (u._generalAura ? STAMINA.RECOVER_AURA : 0);
+    }
+    u.stamina = Math.max(0, Math.min(STAMINA.MAX, u.stamina + delta * dt));
+    u.fatigueState = u.stamina < STAMINA.EXHAUSTED_THRESHOLD
+      ? 'EXHAUSTED'
+      : u.stamina < STAMINA.WINDED_THRESHOLD
+        ? 'WINDED'
+        : 'FRESH';
+  }
+
+  _updatePhase() {
+    if (this.finished) return;
+    if (this.phase === BATTLE_PHASES.APPROACH) {
+      const anyClash = this._lastCombatTick > 0 || this.ladders.length > 0 || this.elapsed >= 38;
+      if (anyClash) {
+        this.phase = BATTLE_PHASES.WALL_CLASH;
+        this.emitEvent('phaseChange', { phase: this.phase });
+        this.emitEvent('banner', { key: 'banner.phase.wall_clash', faction: FACTIONS.HAN, kind: 'PHASE' });
+      }
+      return;
+    }
+    if (this.phase === BATTLE_PHASES.WALL_CLASH) {
+      const intactGates = this.getActiveGates();
+      const gateFell = intactGates.length < this.stage.gates.length;
+      const wallEntered = this.walls.size > 0 && this._activeHan.some((u) => u.x >= this.wallCol + 3);
+      const enterKeep =
+        (this.walls.size > 0 && (gateFell || wallEntered || this.elapsed >= 140)) ||
+        (this.walls.size === 0 && this.elapsed >= 120);
+      if (enterKeep) {
+        this.phase = BATTLE_PHASES.KEEP_STORM;
+        this.emitEvent('phaseChange', { phase: this.phase });
+        this.emitEvent('banner', { key: 'banner.phase.keep_storm', faction: FACTIONS.CHU, kind: 'PHASE' });
+      }
+    }
+  }
+
+  _stepAntiStall() {
+    if (this.finished) return;
+    if (this.tick - this._lastCombatTick < ANTI_STALL_INTERVAL_TICKS) return;
+    if (this.tick - this._lastNudgeTick < ANTI_STALL_INTERVAL_TICKS) return;
+    this._lastNudgeTick = this.tick;
+
+    if (typeof this._triggerNextReserveWave === 'function' && this._triggerNextReserveWave('STALL')) {
+      return;
+    }
+
+    let nudged = 0;
+    const candidates = this._activeChu.filter((u) => u.alive && !u.routed && !UNIT_STATS[u.type].isArtillery && u.type !== UNIT_TYPES.ARCHER);
+    for (const u of candidates) {
+      if (nudged >= 3) break;
+      u._nudgeUntilTick = this.tick + 12 * SIM_TICK_RATE;
+      nudged++;
+    }
+    if (nudged === 0) {
+      for (const u of this._activeHan) {
+        if (nudged >= 3) break;
+        if (!u.alive || u.routed || u.playerOrder?.kind === 'HOLD' || UNIT_STATS[u.type].isArtillery) continue;
+        u._nudgeUntilTick = this.tick + 12 * SIM_TICK_RATE;
+        nudged++;
+      }
+    }
+    if (nudged > 0) {
+      const anchor = this._activeChu[0] || this._activeHan[0];
+      if (anchor) this.emitCallout('callout.probing_push', anchor.x, anchor.y - 0.4, PALETTE.chuAccent);
+    }
   }
 
   // Advances by one fixed tick. Kept for callers invoking step().
@@ -2320,35 +3041,103 @@ export class BattleEngine {
     return this.getSummary();
   }
 
-  // Attackers fill the bar while they stand in the circle and no defender does. A defender inside
-  // freezes it, and an empty circle drains it. Siege engines cannot hold ground.
-  _stepCapture(dt) {
-    const flag = { x: this.stage.flagPos.col + 0.5, y: this.stage.flagPos.row + 0.5 };
+  _stepStrongpoint(sp, dt, { checkMeleeBlocked = true, requireFoot = false, calloutStart = null, calloutContested = null } = {}) {
     let han = 0;
     let chu = 0;
-    for (const u of this.units) {
-      if (!u.alive || u.routed || u.fled || UNIT_STATS[u.type].isEngine) continue;
-      if (Math.hypot(u.x - flag.x, u.y - flag.y) > CAPTURE.RADIUS || this.isMeleeBlocked(u, flag)) continue;
+    this._forEachNearbyUnit(sp.x, sp.y, sp.radius + 0.25, (u) => {
+      if (!u.alive || u.routed || u.fled || UNIT_STATS[u.type].isEngine) return;
+      if (requireFoot && u.faction === FACTIONS.HAN && !UNIT_STATS[u.type].isFoot) return;
+      if (Math.hypot(u.x - sp.x, u.y - sp.y) > sp.radius) return;
+      if (checkMeleeBlocked && this.isMeleeBlocked(u, sp)) return;
       if (u.faction === FACTIONS.HAN) han++;
       else chu++;
-    }
+    });
 
     const state = han === 0 ? 'IDLE' : chu > 0 ? 'CONTESTED' : 'TAKING';
-    if (state !== this.captureState && state !== 'IDLE') {
-      const key = state === 'TAKING' ? 'callout.capture_start' : 'callout.capture_contested';
-      this.emitCallout(key, flag.x, flag.y - 0.9, state === 'TAKING' ? PALETTE.hanAccent : PALETTE.chuAccent);
+    if (state !== sp.state && state !== 'IDLE') {
+      const key = state === 'TAKING' ? calloutStart : calloutContested;
+      if (key) this.emitCallout(key, sp.x, sp.y - 0.9, state === 'TAKING' ? PALETTE.hanAccent : PALETTE.chuAccent);
     }
-    this.captureState = state;
+    sp.state = state;
 
     if (state === 'TAKING') {
       this.lastActionTick = this.tick;
-      this.flagCaptureProgress += dt * (1 + 0.25 * (Math.min(han, 5) - 1));
-      if (this.flagCaptureProgress >= CAPTURE.SECONDS) {
-        this.emitCallout('callout.flag_captured', flag.x, flag.y - 0.35, PALETTE.hanAccent);
-        this._finishBattle(FACTIONS.HAN, 'FLAG');
-      }
+      this._lastCombatTick = this.tick;
+      sp.progress += dt * (1 + 0.14 * (Math.min(han, 4) - 1));
+    } else if (state === 'CONTESTED') {
+      this._lastCombatTick = this.tick;
     } else if (state === 'IDLE') {
-      this.flagCaptureProgress = Math.max(0, this.flagCaptureProgress - dt * 0.5);
+      sp.progress = Math.max(0, sp.progress - dt * 0.5);
+    }
+    return state;
+  }
+
+  // Attackers fill the bar while they stand in the circle and no defender does. A defender inside
+  // freezes it, and an empty circle drains it. Siege engines cannot hold ground.
+  _stepCapture(dt) {
+    if (this.objective.type === OBJECTIVE_TYPES.TAKE_TENT) {
+      const tent = {
+        x: this.stage.flagPos.col + 0.5,
+        y: this.stage.flagPos.row + 0.5,
+        radius: CAPTURE.RADIUS,
+        progress: this.flagCaptureProgress,
+        state: this.captureState,
+      };
+      this._stepStrongpoint(tent, dt, {
+        checkMeleeBlocked: true,
+        calloutStart: 'callout.capture_start',
+        calloutContested: 'callout.capture_contested',
+      });
+      this.captureState = tent.state;
+      this.flagCaptureProgress = tent.progress;
+      if (this.flagCaptureProgress >= CAPTURE.SECONDS) {
+        this.emitCallout('callout.flag_captured', tent.x, tent.y - 0.35, PALETTE.hanAccent);
+        this._finishBattle(FACTIONS.HAN, 'FLAG');
+        return;
+      }
+    } else if (this.objective.type === OBJECTIVE_TYPES.HOLD_POINT && this.objective.holdPoint) {
+      const hp = this.objective.holdPoint;
+      this._stepStrongpoint(hp, dt, {
+        checkMeleeBlocked: hp.kind !== 'GATEHOUSE',
+        requireFoot: hp.kind === 'GATEHOUSE',
+        calloutStart: 'callout.hold_start',
+        calloutContested: 'callout.capture_contested',
+      });
+      if (hp.progress >= hp.seconds) {
+        this.emitCallout('callout.point_held', hp.x, hp.y - 0.35, PALETTE.hanAccent);
+        this._finishBattle(FACTIONS.HAN, 'HOLD_POINT');
+        return;
+      }
+    }
+
+    for (const sp of this.secondaryPoints) {
+      if (sp.done) continue;
+      if (sp.kind === 'GATEHOUSE' && sp.gate?.breached) {
+        sp.done = true;
+        continue;
+      }
+      this._stepStrongpoint(sp, dt, { checkMeleeBlocked: sp.kind !== 'GATEHOUSE', requireFoot: sp.kind === 'GATEHOUSE' });
+      if (sp.progress >= sp.seconds) {
+        sp.done = true;
+        if (sp.kind === 'GATEHOUSE' && sp.gate && !sp.gate.breached) {
+          sp.gate.breached = true;
+          sp.gate.hp = 0;
+          this._connectivityKey = '';
+          this.emitEvent('gateBreach', { gate: sp.gate });
+          this.emitCallout('callout.gatehouse_captured', sp.gate.col + 0.5, sp.gate.row + 0.2, PALETTE.hanAccent);
+          this.emitEvent('banner', { key: 'banner.gatehouse_open', faction: FACTIONS.HAN, kind: 'SECONDARY' });
+        } else if (sp.kind === 'SIGNAL_TOWER') {
+          this.signalRevealed = true;
+          for (const u of this.units) {
+            if (u.faction === FACTIONS.CHU && u.alive) {
+              u.concealed = false;
+              u.spottedUntilTick = MAX_BATTLE_TICKS;
+            }
+          }
+          this.emitCallout('callout.signal_captured', sp.x, sp.y - 0.35, PALETTE.hanAccent);
+          this.emitEvent('banner', { key: 'banner.signal_revealed', faction: FACTIONS.HAN, kind: 'SECONDARY' });
+        }
+      }
     }
   }
 
@@ -2357,22 +3146,65 @@ export class BattleEngine {
     return this.tick - this.lastActionTick > STALL_TICKS;
   }
 
+  _checkObjectiveWinLoss() {
+    const obj = this.objective;
+    if (obj.type === OBJECTIVE_TYPES.KILL_COMMANDER && this.commanderId) {
+      const cmdr = this.units.find((u) => u.id === this.commanderId);
+      if (!cmdr || !cmdr.alive || cmdr.fled) {
+        this.emitCallout('callout.commander_slain', cmdr ? cmdr.x : this.stage.flagPos.col + 0.5, cmdr ? cmdr.y - 0.35 : this.stage.flagPos.row, PALETTE.hanAccent);
+        this._finishBattle(FACTIONS.HAN, 'COMMANDER');
+        return true;
+      }
+    } else if (obj.type === OBJECTIVE_TYPES.BURN_GRANARIES && this.granaries.length > 0) {
+      if (this.granaries.every((g) => g.burned)) {
+        this._finishBattle(FACTIONS.HAN, 'GRANARIES');
+        return true;
+      }
+    } else if (obj.type === OBJECTIVE_TYPES.ESCORT_TRAIN && obj.targetPos) {
+      const trains = this.units.filter((u) => u.isSiegeTrain && u.alive);
+      if (trains.length === 0) {
+        this._finishBattle(FACTIONS.CHU, 'TRAIN_LOST');
+        return true;
+      }
+      const tp = obj.targetPos;
+      if (trains.some((tr) => Math.hypot(tr.x - tp.x, tr.y - tp.y) <= tp.radius)) {
+        this.emitCallout('callout.train_arrived', tp.x, tp.y - 0.35, PALETTE.hanAccent);
+        this._finishBattle(FACTIONS.HAN, 'SIEGE_TRAIN');
+        return true;
+      }
+    } else if (obj.type === OBJECTIVE_TYPES.SURVIVE_RELIEF) {
+      const hanHolding = this.units.some((u) => u.faction === FACTIONS.HAN && u.alive && !u.routed);
+      if (!hanHolding) {
+        this._finishBattle(FACTIONS.CHU, 'DEFEAT');
+        return true;
+      }
+      if (this.elapsed >= obj.surviveSeconds) {
+        this.emitCallout('callout.relief_arrived', 3.5, 7.0, PALETTE.hanAccent);
+        this._finishBattle(FACTIONS.HAN, 'RELIEF');
+        return true;
+      }
+    }
+    return false;
+  }
+
   _checkWinLoss() {
+    if (this._checkObjectiveWinLoss()) return;
     const activeHan = this.units.filter(
-      (u) => u.faction === FACTIONS.HAN && u.alive && !u.routed
+      (u) => u.faction === FACTIONS.HAN && u.alive && !u.routed && !u.isSiegeTrain
     ).length;
     const activeChu = this.units.filter(
       (u) => u.faction === FACTIONS.CHU && u.alive && !u.routed
     ).length;
 
     if (activeChu === 0) {
+      if (typeof this._triggerNextReserveWave === 'function' && this._triggerNextReserveWave('WIPED')) return;
       this._finishBattle(FACTIONS.HAN, 'ROUT');
     } else if (activeHan === 0) {
       this._finishBattle(FACTIONS.CHU, 'DEFEAT');
-    } else if (this.tick > MAX_BATTLE_TICKS || this._isStalled()) {
+    } else if (this.tick >= MAX_BATTLE_TICKS || this._isStalled()) {
       this._finishBattle(
         activeHan >= activeChu ? FACTIONS.HAN : FACTIONS.CHU,
-        activeHan >= activeChu ? 'ROUT' : 'DEFEAT'
+        activeHan >= activeChu ? 'ROUT' : 'TIMEOUT'
       );
     }
   }
@@ -2385,8 +3217,80 @@ export class BattleEngine {
     this.emitEvent('battleEnd', this.getSummary());
   }
 
+  getObjectiveStatus() {
+    const obj = this.objective;
+    const maxSec = obj.type === OBJECTIVE_TYPES.SURVIVE_RELIEF ? obj.surviveSeconds : MAX_BATTLE_TICKS / this.tickRate;
+    const timeLeftSec = Math.max(0, maxSec - this.elapsed);
+    if (obj.type === OBJECTIVE_TYPES.KILL_COMMANDER) {
+      const cmdr = this.commanderId ? this.units.find((u) => u.id === this.commanderId) : null;
+      const hpPct = cmdr && cmdr.alive ? Math.round((cmdr.hp / cmdr.maxHp) * 100) : 0;
+      return {
+        type: obj.type,
+        ratio: cmdr && cmdr.alive ? 1 - cmdr.hp / cmdr.maxHp : 1,
+        progressParams: { pct: hpPct },
+        timeLeftSec,
+        totalSec: maxSec,
+      };
+    }
+    if (obj.type === OBJECTIVE_TYPES.BURN_GRANARIES) {
+      const burned = this.granaries.filter((g) => g.burned).length;
+      const total = Math.max(1, this.granaries.length);
+      return {
+        type: obj.type,
+        ratio: burned / total,
+        progressParams: { done: burned, total },
+        timeLeftSec,
+        totalSec: maxSec,
+      };
+    }
+    if (obj.type === OBJECTIVE_TYPES.HOLD_POINT && obj.holdPoint) {
+      const hp = obj.holdPoint;
+      return {
+        type: obj.type,
+        ratio: Math.min(1, hp.progress / hp.seconds),
+        progressParams: { sec: Math.floor(hp.progress), total: hp.seconds },
+        timeLeftSec,
+        totalSec: maxSec,
+      };
+    }
+    if (obj.type === OBJECTIVE_TYPES.ESCORT_TRAIN && obj.targetPos) {
+      const trains = this.units.filter((u) => u.isSiegeTrain && u.alive);
+      const tp = obj.targetPos;
+      let bestRatio = 0;
+      for (const tr of trains) {
+        const startDist = Math.max(1, Math.hypot(tp.x - (tr.startTrainX || 1.5), tp.y - 7));
+        const rem = Math.hypot(tp.x - tr.x, tp.y - tr.y);
+        bestRatio = Math.max(bestRatio, Math.max(0, Math.min(1, 1 - rem / startDist)));
+      }
+      return {
+        type: obj.type,
+        ratio: bestRatio,
+        progressParams: { pct: Math.round(bestRatio * 100), alive: trains.length },
+        timeLeftSec,
+        totalSec: maxSec,
+      };
+    }
+    if (obj.type === OBJECTIVE_TYPES.SURVIVE_RELIEF) {
+      const ratio = Math.min(1, this.elapsed / Math.max(1, obj.surviveSeconds));
+      return {
+        type: obj.type,
+        ratio,
+        progressParams: { sec: Math.min(obj.surviveSeconds, Math.floor(this.elapsed)), total: obj.surviveSeconds },
+        timeLeftSec,
+        totalSec: maxSec,
+      };
+    }
+    return {
+      type: OBJECTIVE_TYPES.TAKE_TENT,
+      ratio: Math.min(1, this.flagCaptureProgress / CAPTURE.SECONDS),
+      progressParams: { pct: Math.round((this.flagCaptureProgress / CAPTURE.SECONDS) * 100) },
+      timeLeftSec,
+      totalSec: maxSec,
+    };
+  }
+
   getLiveCounts() {
-    const hanActive = this.units.filter((u) => u.faction === FACTIONS.HAN && u.alive && !u.routed).length;
+    const hanActive = this.units.filter((u) => u.faction === FACTIONS.HAN && u.alive && !u.routed && !u.isSiegeTrain).length;
     const chuActive = this.units.filter((u) => u.faction === FACTIONS.CHU && u.alive && !u.routed).length;
     return {
       hanActive,

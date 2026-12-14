@@ -106,6 +106,16 @@ export class FxPool {
     slot.duration = 0.45;
   }
 
+  spawnCounterMark(x, y) {
+    const slot = this.beams.find((b) => !b.active) || this.beams[0];
+    slot.active = true;
+    slot.kind = 'counter';
+    slot.x = x;
+    slot.y = y;
+    slot.elapsed = 0;
+    slot.duration = 0.34;
+  }
+
   triggerShake(intensity = 6, duration = 0.32) {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
     this.shakeTime = Math.max(this.shakeTime, duration);
@@ -335,6 +345,18 @@ export class FxPool {
         ctx.stroke();
         ctx.strokeStyle = '#f5e6c8';
         ctx.lineWidth = Math.max(1.2, c * 0.035);
+        ctx.stroke();
+      } else if (b.kind === 'counter') {
+        const [cx, cy] = proj.point(b.x, b.y);
+        const s = c * (0.28 + p * 0.14);
+        ctx.strokeStyle = '#f2c14e';
+        ctx.lineWidth = Math.max(2.4, c * 0.075 * (1 - p * 0.5));
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - s, cy - s * 0.85);
+        ctx.lineTo(cx + s, cy + s * 0.85);
+        ctx.moveTo(cx + s * 0.7, cy - s * 0.7);
+        ctx.lineTo(cx - s * 0.7, cy + s * 0.7);
         ctx.stroke();
       } else {
         const [rx, ry] = proj.point(b.x, b.y);

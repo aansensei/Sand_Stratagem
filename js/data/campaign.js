@@ -100,7 +100,10 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 2.5
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   },
   {
@@ -108,9 +111,9 @@ export const CAMPAIGN_STAGES = [
     "nameKey": "stage.chencang.name",
     "subtitleKey": "stage.chencang.subtitle",
     "briefKey": "stage.chencang.brief",
-    "playerGold": 1220,
-    "playerProvisions": 781,
-    "enemyBudget": 930,
+    "playerGold": 1440,
+    "playerProvisions": 920,
+    "enemyBudget": 1220,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE",
@@ -169,7 +172,10 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 1,
         "ambushHoldDist": 3.4
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   },
   {
@@ -238,7 +244,10 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 3.6
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "KILL_COMMANDER"
+      }
     }
   },
   {
@@ -309,7 +318,10 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 3.2
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   },
   {
@@ -317,8 +329,8 @@ export const CAMPAIGN_STAGES = [
     "nameKey": "stage.lishan_citadel.name",
     "subtitleKey": "stage.lishan_citadel.subtitle",
     "briefKey": "stage.lishan_citadel.brief",
-    "playerGold": 4690,
-    "playerProvisions": 3000,
+    "playerGold": 1620,
+    "playerProvisions": 960,
     "enemyBudget": 1650,
     "allowedDoctrines": [
       "IRON_WALL",
@@ -381,7 +393,10 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 3.5
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "KILL_COMMANDER"
+      }
     }
   },
   {
@@ -455,7 +470,17 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 1,
         "ambushHoldDist": 3.4
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "HOLD_POINT",
+        "point": {
+          "col": 11,
+          "row": 3,
+          "radius": 1.75,
+          "seconds": 155,
+          "kind": "FORD"
+        }
+      }
     }
   },
   {
@@ -529,7 +554,22 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 1,
         "ambushHoldDist": 3.6
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "BURN_GRANARIES",
+        "granaries": [
+          {
+            "col": 18,
+            "row": 4,
+            "hp": 960
+          },
+          {
+            "col": 18,
+            "row": 10,
+            "hp": 960
+          }
+        ]
+      }
     }
   },
   {
@@ -606,7 +646,17 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 3
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "HOLD_POINT",
+        "point": {
+          "col": 16,
+          "row": 7,
+          "radius": 1.75,
+          "seconds": 115,
+          "kind": "GATEHOUSE"
+        }
+      }
     }
   },
   {
@@ -705,7 +755,15 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "ESCORT_TRAIN",
+        "targetPos": {
+          "col": 20,
+          "row": 7,
+          "radius": 1.8
+        }
+      }
     }
   },
   {
@@ -713,8 +771,8 @@ export const CAMPAIGN_STAGES = [
     "nameKey": "stage.puzhou_fort.name",
     "subtitleKey": "stage.puzhou_fort.subtitle",
     "briefKey": "stage.puzhou_fort.brief",
-    "playerGold": 4690,
-    "playerProvisions": 3000,
+    "playerGold": 1920,
+    "playerProvisions": 1120,
     "enemyBudget": 1950,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
@@ -806,7 +864,10 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   },
   {
@@ -887,7 +948,11 @@ export const CAMPAIGN_STAGES = [
         "feintCount": 0,
         "ambushHoldDist": 3.4
       },
-      "mechanics": []
+      "mechanics": [],
+      "objective": {
+        "type": "SURVIVE_RELIEF",
+        "surviveSeconds": 260
+      }
     }
   },
   {
@@ -993,7 +1058,15 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "ESCORT_TRAIN",
+        "targetPos": {
+          "col": 20,
+          "row": 7,
+          "radius": 1.8
+        }
+      }
     }
   },
   {
@@ -1099,7 +1172,27 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "BURN_GRANARIES",
+        "granaries": [
+          {
+            "col": 18,
+            "row": 3,
+            "hp": 1020
+          },
+          {
+            "col": 18,
+            "row": 7,
+            "hp": 1020
+          },
+          {
+            "col": 18,
+            "row": 11,
+            "hp": 1020
+          }
+        ]
+      }
     }
   },
   {
@@ -1200,7 +1293,17 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "HOLD_POINT",
+        "point": {
+          "col": 14,
+          "row": 7,
+          "radius": 1.75,
+          "seconds": 118,
+          "kind": "GATEHOUSE"
+        }
+      }
     }
   },
   {
@@ -1208,8 +1311,8 @@ export const CAMPAIGN_STAGES = [
     "nameKey": "stage.jicheng_keep.name",
     "subtitleKey": "stage.jicheng_keep.subtitle",
     "briefKey": "stage.jicheng_keep.brief",
-    "playerGold": 4690,
-    "playerProvisions": 3000,
+    "playerGold": 2120,
+    "playerProvisions": 1240,
     "enemyBudget": 2150,
     "allowedDoctrines": [
       "KILL_ZONE",
@@ -1317,7 +1420,10 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "KILL_COMMANDER"
+      }
     }
   },
   {
@@ -1431,7 +1537,17 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "HOLD_POINT",
+        "point": {
+          "col": 14,
+          "row": 7,
+          "radius": 1.75,
+          "seconds": 118,
+          "kind": "GATEHOUSE"
+        }
+      }
     }
   },
   {
@@ -1579,7 +1695,11 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "SURVIVE_RELIEF",
+        "surviveSeconds": 260
+      }
     }
   },
   {
@@ -1686,7 +1806,10 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   },
   {
@@ -1788,7 +1911,17 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "HOLD_POINT",
+        "point": {
+          "col": 9,
+          "row": 7,
+          "radius": 1.75,
+          "seconds": 155,
+          "kind": "FORD"
+        }
+      }
     }
   },
   {
@@ -2033,7 +2166,10 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "KILL_COMMANDER"
+      }
     }
   },
   {
@@ -2121,7 +2257,27 @@ export const CAMPAIGN_STAGES = [
           "sightRadius": 3.5,
           "rangedRangeMult": 0.8
         }
-      ]
+      ],
+      "objective": {
+        "type": "BURN_GRANARIES",
+        "granaries": [
+          {
+            "col": 18,
+            "row": 3,
+            "hp": 1080
+          },
+          {
+            "col": 18,
+            "row": 7,
+            "hp": 1080
+          },
+          {
+            "col": 18,
+            "row": 10,
+            "hp": 1080
+          }
+        ]
+      }
     }
   },
   {
@@ -2249,7 +2405,11 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "SURVIVE_RELIEF",
+        "surviveSeconds": 260
+      }
     }
   },
   {
@@ -2355,7 +2515,15 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "ESCORT_TRAIN",
+        "targetPos": {
+          "col": 20,
+          "row": 7,
+          "radius": 1.8
+        }
+      }
     }
   },
   {
@@ -2476,7 +2644,10 @@ export const CAMPAIGN_STAGES = [
             }
           ]
         }
-      ]
+      ],
+      "objective": {
+        "type": "TAKE_TENT"
+      }
     }
   }
 ];

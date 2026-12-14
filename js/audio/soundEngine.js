@@ -263,12 +263,24 @@ class SoundEngine {
     noise.start(now);
   }
 
-  tickBattlePulse(dt, intensity = 0.5) {
+  playPhaseTransition(phase) {
+    this.playHorn();
+    if (phase === 'KEEP_STORM') {
+      this.playGong();
+    } else {
+      this.playWarDrum(1.15);
+    }
+    this.pulseTimer = 0;
+  }
+
+  tickBattlePulse(dt, intensity = 0.5, phase = 'APPROACH') {
     if (!this.enabled || !this.ctx || intensity <= 0.1) return;
-    this.pulseTimer += dt * (0.7 + intensity * 1.1);
+    const phaseRate = phase === 'KEEP_STORM' ? 1.55 : phase === 'WALL_CLASH' ? 1.2 : 0.85;
+    this.pulseTimer += dt * (0.7 + intensity * 1.1) * phaseRate;
     if (this.pulseTimer >= 2.2) {
       this.pulseTimer = 0;
-      this.playWarDrum(0.55 + intensity * 0.3);
+      const accent = phase === 'KEEP_STORM' ? 0.92 + intensity * 0.35 : phase === 'WALL_CLASH' ? 0.72 + intensity * 0.3 : 0.52 + intensity * 0.25;
+      this.playWarDrum(accent);
     }
   }
 

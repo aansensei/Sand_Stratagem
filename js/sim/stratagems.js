@@ -129,7 +129,7 @@ export class StratagemManager {
         if (dist <= def.radius) {
           const lowHpExtra = u.hp < u.maxHp * 0.65 ? def.extraDrainLowHp : 0;
           const totalDrain = def.moraleDrain + lowHpExtra + besiegedBonus;
-          engine.applyMoraleDamage(u, totalDrain, targetPos.x, targetPos.y);
+          engine.applyMoraleDamage(u, totalDrain, targetPos.x, targetPos.y, { isNeighbour: false, reason: 'losses' });
         }
       }
 
@@ -172,11 +172,14 @@ export class StratagemManager {
       for (const u of engine.units) {
         if (!u.alive || u.routed || u.faction !== FACTIONS.HAN) continue;
         if (u.x >= 2.2) {
+          const destX = Math.max(1.2, u.x - 2.3);
           u._feignedRetreatOriginX = u.x;
-          u.playerOrder = { kind: 'MOVE', x: Math.max(1.2, u.x - 2.3), y: u.y };
+          u.playerOrder = { kind: 'MOVE', x: destX, y: u.y };
+          u.withdrawal = { kind: 'FEIGNED_RETREAT', x: destX, y: u.y };
         }
       }
       engine.emitEvent('stratagem', { id, x: GRID_COLS * 0.4, y: GRID_ROWS / 2, radius: 4 });
+      engine.emitEvent('banner', { key: 'banner.withdraw_feint', faction: FACTIONS.HAN, kind: 'FEIGNED_RETREAT' });
       engine.emitCallout('callout.feigned_retreat', GRID_COLS * 0.38, GRID_ROWS * 0.5, def.color);
       return true;
     }
@@ -241,6 +244,7 @@ export class StratagemManager {
           for (const u of engine.units) {
             if (!u.alive || u.routed || u.faction !== FACTIONS.HAN) continue;
             if (u.playerOrder?.kind === 'MOVE') u.playerOrder = null;
+            if (u.withdrawal?.kind === 'FEIGNED_RETREAT') u.withdrawal = null;
             u.ambushBuffTimer = Math.max(u.ambushBuffTimer || 0, 3.0);
             u.ambushShockReady = true;
           }
@@ -258,11 +262,24 @@ export class StratagemManager {
           if (!u.alive || u.routed) continue;
           if (Math.hypot(u.x - f.x, u.y - f.y) <= f.radius) {
             u.hp = Math.max(0, u.hp - 12 * dt);
-            engine.applyMoraleDamage(u, 7 * dt, f.x, f.y);
+            engine.applyMoraleDamage(u, 7 * dt, f.x, f.y, { isNeighbour: false, reason: 'losses' });
             if (u.hp <= 0) {
               u.alive = false;
               engine.emitEvent('death', { unit: u });
               engine.addMomentum(8);
+            }
+          }
+        }
+        if (engine.granaries?.length) {
+          for (const g of engine.granaries) {
+            if (g.burned) continue;
+            if (Math.hypot(g.col + 0.5 - f.x, g.row + 0.5 - f.y) <= f.radius + 0.5) {
+              g.hp = Math.max(0, g.hp - Math.max(28, (g.maxHp || 160) * 0.28) * dt);
+              if (g.hp <= 0) {
+                g.burned = true;
+                engine.emitCallout('callout.granary_burned', g.col + 0.5, g.row + 0.2, '#d96b27');
+                engine.addMomentum(10);
+              }
             }
           }
         }

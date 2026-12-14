@@ -7,10 +7,51 @@ export const HAN_DEPLOY_MAX_COL = 8; // Columns 0..8 for Han deployment
 
 export const SIM_TICK_RATE = 30;
 export const SIM_FIXED_DT = 1 / SIM_TICK_RATE;
-export const MAX_BATTLE_TICKS = 300 * SIM_TICK_RATE;
+export const MAX_BATTLE_TICKS = 600 * SIM_TICK_RATE;
 
 // The command tent is a strongpoint: hold the circle around it, unopposed, until the bar fills.
-export const CAPTURE = Object.freeze({ RADIUS: 1.8, SECONDS: 10 });
+export const CAPTURE = Object.freeze({ RADIUS: 1.8, SECONDS: 12 });
+
+export const BATTLE_PHASES = Object.freeze({
+  APPROACH: 'APPROACH',
+  WALL_CLASH: 'WALL_CLASH',
+  KEEP_STORM: 'KEEP_STORM',
+});
+
+export const STAMINA = Object.freeze({
+  MAX: 100,
+  DRAIN_MOVE: 1.6,
+  DRAIN_CLIMB: 3.4,
+  DRAIN_MELEE: 3.2,
+  DRAIN_RANGED: 1.4,
+  RECOVER_IDLE: 5.5,
+  RECOVER_AURA: 1.8,
+  WINDED_THRESHOLD: 35,
+  EXHAUSTED_THRESHOLD: 12,
+});
+
+export const COMBAT_PACING = Object.freeze({
+  SKIRMISH: {
+    HP_MULT: 1.0,
+    DMG_MULT: 1.0,
+    MORALE_SHOCK_MULT: 1.0,
+  },
+  BATTLE: {
+    HP_MULT: 7.8,
+    DMG_MULT: 0.046,
+    RANGED_DMG_MULT: 0.062,
+    MORALE_SHOCK_MULT: 0.052,
+  },
+});
+
+export const OBJECTIVE_TYPES = Object.freeze({
+  TAKE_TENT: 'TAKE_TENT',
+  KILL_COMMANDER: 'KILL_COMMANDER',
+  BURN_GRANARIES: 'BURN_GRANARIES',
+  HOLD_POINT: 'HOLD_POINT',
+  ESCORT_TRAIN: 'ESCORT_TRAIN',
+  SURVIVE_RELIEF: 'SURVIVE_RELIEF',
+});
 
 export const GAME_STATES = Object.freeze({
   MENU: 'MENU',
@@ -124,7 +165,7 @@ export const TERRAIN_CONFIG = Object.freeze({
     moveSpeedMult: { INFANTRY: 0.65, CAVALRY: 0, ARCHER: 0.7, SIEGE_RAM: 0 },
     color: '#5a5149',
     accent: '#3c342e',
-    baseHp: 420,
+    baseHp: 480,
   },
   [TERRAIN.GATE]: {
     id: TERRAIN.GATE,
@@ -139,7 +180,7 @@ export const TERRAIN_CONFIG = Object.freeze({
     moveSpeedMult: { INFANTRY: 0.85, CAVALRY: 0.85, ARCHER: 0.85, SIEGE_RAM: 0.85 },
     color: '#6e452d',
     accent: '#462a1b',
-    baseHp: 380,
+    baseHp: 1400,
   },
   [TERRAIN.MOAT]: {
     id: TERRAIN.MOAT,
@@ -206,20 +247,20 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.INFANTRY,
     nameKey: 'unit.infantry.name',
     roleKey: 'unit.infantry.role',
-    goldCost: 32,
+    goldCost: 44,
     provisionsCost: 10,
-    maxHp: 145,
-    atk: 18,
-    armor: 6,
+    maxHp: 86,
+    atk: 12,
+    armor: 4,
     frontalArrowReduction: 0.25,
     allyArrowCoverRadius: 1.35,
     allyArrowCoverReduction: 0.25,
     range: 1.05,
-    attackCooldown: 1.05,
+    attackCooldown: 1.08,
     speed: 1.25,
-    morale: 88,
+    morale: 68,
     moraleShock: 8,
-    antiCavalryBracedMult: 1.6,
+    antiCavalryBracedMult: 1.15,
     gateDamageMult: 0.2,
     isRanged: false,
     isFoot: true,
@@ -230,34 +271,34 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.SPEARMEN,
     nameKey: 'unit.spearmen.name',
     roleKey: 'unit.spearmen.role',
-    goldCost: 28,
+    goldCost: 37,
     provisionsCost: 8,
-    maxHp: 125,
-    atk: 16,
-    armor: 3,
-    frontalArrowReduction: 0.1,
+    maxHp: 80,
+    atk: 10,
+    armor: 2,
+    frontalArrowReduction: 0.0,
     range: 1.32,
-    attackCooldown: 1.0,
-    speed: 1.3,
-    morale: 82,
-    moraleShock: 7,
-    antiCavalryBracedMult: 2.35,
+    attackCooldown: 1.08,
+    speed: 1.26,
+    morale: 66,
+    moraleShock: 6,
+    antiCavalryBracedMult: 2.5,
     gateDamageMult: 0.15,
     isRanged: false,
     isFoot: true,
-    canCarryLadder: true,
+    canCarryLadder: false,
     radius: 0.33,
   },
   [UNIT_TYPES.HEAVY_SHIELD]: {
     type: UNIT_TYPES.HEAVY_SHIELD,
     nameKey: 'unit.heavy_shield.name',
     roleKey: 'unit.heavy_shield.role',
-    goldCost: 44,
+    goldCost: 54,
     provisionsCost: 12,
-    maxHp: 205,
-    atk: 15,
-    armor: 11,
-    frontalArrowReduction: 0.52,
+    maxHp: 165,
+    atk: 10,
+    armor: 10,
+    frontalArrowReduction: 0.58,
     allyArrowCoverRadius: 1.6,
     allyArrowCoverReduction: 0.35,
     range: 1.0,
@@ -276,18 +317,18 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.SHOCK_SWORDS,
     nameKey: 'unit.shock_swords.name',
     roleKey: 'unit.shock_swords.role',
-    goldCost: 42,
+    goldCost: 52,
     provisionsCost: 12,
-    maxHp: 125,
-    atk: 26,
-    armor: 3,
+    maxHp: 88,
+    atk: 21,
+    armor: 2,
     armorPierce: 0.55,
-    frontalArrowReduction: 0.08,
+    frontalArrowReduction: 0.0,
     range: 1.05,
-    attackCooldown: 0.85,
-    speed: 1.55,
-    morale: 92,
-    moraleShock: 11,
+    attackCooldown: 0.95,
+    speed: 1.45,
+    morale: 72,
+    moraleShock: 7,
     antiCavalryBracedMult: 0.9,
     gateDamageMult: 0.3,
     isRanged: false,
@@ -299,21 +340,21 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.CAVALRY,
     nameKey: 'unit.cavalry.name',
     roleKey: 'unit.cavalry.role',
-    goldCost: 50,
+    goldCost: 62,
     provisionsCost: 20,
-    maxHp: 155,
-    atk: 26,
+    maxHp: 124,
+    atk: 18,
     armor: 5,
     frontalArrowReduction: 0.12,
     range: 1.1,
-    attackCooldown: 0.95,
+    attackCooldown: 1.0,
     speed: 2.35,
-    morale: 100,
-    moraleShock: 14,
+    morale: 92,
+    moraleShock: 11,
     flankMoraleShockMult: 1.85,
     flankDamageMult: 1.65,
-    frontalInfantryPenalty: 0.55,
-    gateDamageMult: 0.15,
+    frontalInfantryPenalty: 0.35,
+    gateDamageMult: 0.04,
     isRanged: false,
     isMounted: true,
     radius: 0.36,
@@ -322,19 +363,19 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.HORSE_ARCHER,
     nameKey: 'unit.horse_archer.name',
     roleKey: 'unit.horse_archer.role',
-    goldCost: 48,
+    goldCost: 58,
     provisionsCost: 18,
-    maxHp: 105,
-    atk: 16,
+    maxHp: 80,
+    atk: 13,
     armor: 2,
     frontalArrowReduction: 0.05,
     range: 3.7,
     minRange: 0.0,
-    attackCooldown: 1.15,
-    speed: 2.45,
-    morale: 86,
-    moraleShock: 6,
-    meleePenalty: 0.45,
+    attackCooldown: 1.2,
+    speed: 2.4,
+    morale: 75,
+    moraleShock: 5,
+    meleePenalty: 0.4,
     gateDamageMult: 0.1,
     isRanged: true,
     isMounted: true,
@@ -345,19 +386,19 @@ export const UNIT_STATS = Object.freeze({
     type: UNIT_TYPES.ARCHER,
     nameKey: 'unit.archer.name',
     roleKey: 'unit.archer.role',
-    goldCost: 35,
+    goldCost: 42,
     provisionsCost: 10,
-    maxHp: 75,
-    atk: 19,
+    maxHp: 60,
+    atk: 18,
     armor: 1,
     frontalArrowReduction: 0.0,
     range: 4.3,
     minRange: 0.0,
-    attackCooldown: 1.3,
-    speed: 1.3,
-    morale: 78,
-    moraleShock: 6,
-    meleePenalty: 0.3,
+    attackCooldown: 1.35,
+    speed: 1.22,
+    morale: 64,
+    moraleShock: 5,
+    meleePenalty: 0.15,
     gateDamageMult: 0.1,
     isRanged: true,
     isFoot: true,
@@ -441,6 +482,8 @@ export const UNIT_STATS = Object.freeze({
     atk: 10,
     armor: 12,
     frontalArrowReduction: 0.65,
+    allyArrowCoverRadius: 1.8,
+    allyArrowCoverReduction: 0.45,
     range: 1.15,
     attackCooldown: 1.8,
     speed: 0.68,
@@ -482,16 +525,17 @@ export const UNIT_STATS = Object.freeze({
     roleKey: 'unit.great_crossbow.role',
     goldCost: 85,
     provisionsCost: 15,
-    maxHp: 120,
-    atk: 42,
-    armor: 3,
+    maxHp: 130,
+    atk: 46,
+    armor: 4,
     frontalArrowReduction: 0.15,
-    range: 7.8,
-    minRange: 1.4,
-    attackCooldown: 2.9,
+    range: 8.2,
+    minRange: 0.0,
+    attackCooldown: 2.35,
     speed: 0.62,
-    morale: 85,
+    morale: 88,
     moraleShock: 14,
+    meleePenalty: 0.35,
     pierceLength: 3.4,
     pierceMaxTargets: 4,
     gateDamageMult: 0.65,
@@ -517,6 +561,84 @@ export const UNIT_ORDER = [
   UNIT_TYPES.TREBUCHET,
   UNIT_TYPES.GREAT_CROSSBOW,
 ];
+
+export const UNIT_COUNTERS = Object.freeze({
+  [UNIT_TYPES.SPEARMEN]: {
+    beats: [UNIT_TYPES.CAVALRY, UNIT_TYPES.HORSE_ARCHER],
+    fears: [UNIT_TYPES.SHOCK_SWORDS, UNIT_TYPES.ARCHER],
+  },
+  [UNIT_TYPES.CAVALRY]: {
+    beats: [UNIT_TYPES.ARCHER, UNIT_TYPES.TREBUCHET, UNIT_TYPES.GREAT_CROSSBOW, UNIT_TYPES.ENGINEER],
+    fears: [UNIT_TYPES.SPEARMEN],
+  },
+  [UNIT_TYPES.ARCHER]: {
+    beats: [UNIT_TYPES.SPEARMEN, UNIT_TYPES.SHOCK_SWORDS, UNIT_TYPES.ENGINEER],
+    fears: [UNIT_TYPES.HEAVY_SHIELD, UNIT_TYPES.CAVALRY],
+  },
+  [UNIT_TYPES.HEAVY_SHIELD]: {
+    beats: [UNIT_TYPES.ARCHER, UNIT_TYPES.GREAT_CROSSBOW],
+    fears: [UNIT_TYPES.SHOCK_SWORDS, UNIT_TYPES.TREBUCHET],
+  },
+  [UNIT_TYPES.SHOCK_SWORDS]: {
+    beats: [UNIT_TYPES.HEAVY_SHIELD, UNIT_TYPES.INFANTRY, UNIT_TYPES.SPEARMEN],
+    fears: [UNIT_TYPES.ARCHER, UNIT_TYPES.CAVALRY, UNIT_TYPES.HORSE_ARCHER],
+  },
+  [UNIT_TYPES.HORSE_ARCHER]: {
+    beats: [UNIT_TYPES.HEAVY_SHIELD, UNIT_TYPES.SHOCK_SWORDS, UNIT_TYPES.INFANTRY],
+    fears: [UNIT_TYPES.ARCHER, UNIT_TYPES.SPEARMEN],
+  },
+  [UNIT_TYPES.INFANTRY]: {
+    beats: [UNIT_TYPES.ENGINEER, UNIT_TYPES.SIEGE_RAM],
+    fears: [UNIT_TYPES.SHOCK_SWORDS, UNIT_TYPES.HORSE_ARCHER],
+  },
+  [UNIT_TYPES.ENGINEER]: {
+    beats: [UNIT_TYPES.SIEGE_RAM, UNIT_TYPES.SIEGE_TOWER, 'WALLS', 'GATES'],
+    fears: [UNIT_TYPES.INFANTRY, UNIT_TYPES.ARCHER, UNIT_TYPES.CAVALRY],
+  },
+  [UNIT_TYPES.GENERAL]: {
+    beats: [UNIT_TYPES.INFANTRY, UNIT_TYPES.SHOCK_SWORDS],
+    fears: [UNIT_TYPES.GREAT_CROSSBOW, UNIT_TYPES.TREBUCHET],
+  },
+  [UNIT_TYPES.SIEGE_RAM]: {
+    beats: ['GATES'],
+    fears: [UNIT_TYPES.INFANTRY, UNIT_TYPES.CAVALRY, UNIT_TYPES.ENGINEER],
+  },
+  [UNIT_TYPES.SIEGE_TOWER]: {
+    beats: ['WALLS'],
+    fears: [UNIT_TYPES.GREAT_CROSSBOW, UNIT_TYPES.TREBUCHET, UNIT_TYPES.ENGINEER],
+  },
+  [UNIT_TYPES.TREBUCHET]: {
+    beats: ['WALLS', 'GATES', UNIT_TYPES.HEAVY_SHIELD],
+    fears: [UNIT_TYPES.CAVALRY],
+  },
+  [UNIT_TYPES.GREAT_CROSSBOW]: {
+    beats: [UNIT_TYPES.GENERAL, UNIT_TYPES.SIEGE_TOWER, UNIT_TYPES.CAVALRY],
+    fears: [UNIT_TYPES.HEAVY_SHIELD],
+  },
+});
+
+const COUNTER_BASE_CACHE = new Map();
+for (const atkType of Object.values(UNIT_TYPES)) {
+  const atkInfo = UNIT_COUNTERS[atkType];
+  const row = new Map();
+  for (const defType of Object.values(UNIT_TYPES)) {
+    const defInfo = UNIT_COUNTERS[defType];
+    const strong = Boolean(atkInfo?.beats.includes(defType) || defInfo?.fears.includes(atkType));
+    const weak = Boolean(atkInfo?.fears.includes(defType) || defInfo?.beats.includes(atkType));
+    row.set(defType, strong && !weak ? 1.5 : weak && !strong ? 0.67 : 1.0);
+  }
+  COUNTER_BASE_CACHE.set(atkType, row);
+}
+
+export function getCounterMultiplier(attackerType, defenderType, { inFile = false, dist = 99 } = {}) {
+  if (attackerType === UNIT_TYPES.GREAT_CROSSBOW && defenderType === UNIT_TYPES.CAVALRY) {
+    return inFile && dist > 2.2 ? 1.5 : 0.67;
+  }
+  if (attackerType === UNIT_TYPES.CAVALRY && defenderType === UNIT_TYPES.GREAT_CROSSBOW) {
+    return 1.55;
+  }
+  return COUNTER_BASE_CACHE.get(attackerType)?.get(defenderType) ?? 1.0;
+}
 
 export const STRATAGEMS = Object.freeze({
   DECOY: {
