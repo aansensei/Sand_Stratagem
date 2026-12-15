@@ -4,6 +4,7 @@ import { StarterArmy } from './armyDraft.js';
 import { SeededRNG } from '../core/rng.js';
 import { reservePolicy } from '../sim/reserves.js';
 import { mirrorStage } from '../data/customOptions.js';
+import { draftArmy, placeFormation } from '../data/armyPresets.js';
 
 export function mirrorWatchStage(stage) {
   return mirrorStage(stage);
@@ -19,8 +20,15 @@ export function chooseWatchStratagems(temper, faction, seed) {
 }
 
 export function buildWatchScenario(config, seed = config.seed || 'WATCH-2026') {
-  const scene = buildCustomScenario({ ...config, seed, aiDiff: 'STANDARD' });
+  const style = (temper) => temper === 'AGGRESSIVE' ? 'HORSE' : temper === 'CAUTIOUS' ? 'ARCHERS' : 'BALANCED';
+  const shape = (temper) => temper === 'AGGRESSIVE' ? 'WEDGE' : temper === 'CAUTIOUS' ? 'TURTLE' : 'CRANE';
+  const attackers = config.attackerTemper || 'BALANCED'; const defenders = config.enemyTemper || 'BALANCED';
+  const scene = buildCustomScenario({ ...config, seed, aiDiff: 'STANDARD', chuArmy: !config.chuArmy || config.chuArmy === 'AUTO' ? style(defenders) : config.chuArmy, chuFormation: !config.chuFormation || config.chuFormation === 'AUTO' ? shape(defenders) : config.chuFormation });
   const draft = new StarterArmy(scene.stage);
+  const hanArmy = !config.hanArmy || config.hanArmy === 'AUTO' ? style(attackers) : config.hanArmy;
+  draft.recruited = draftArmy(scene.stage.playerGold, scene.stage.playerProvisions, undefined, hanArmy);
+  draft._autoDeployHan();
+  draft.hanDeployments = placeFormation(scene.stage, draft.hanDeployments, !config.hanFormation || config.hanFormation === 'AUTO' ? shape(attackers) : config.hanFormation);
   const front = draft.hanDeployments.slice(); const hanReserveGroups = [];
   for (let i = 0; i < reservePolicy(scene.stage).han && front.length > 3; i++) hanReserveGroups.push({ types: front.splice(-3).map((u) => u.type) });
   for (const spot of scene.stage.ambushSpots.filter((s) => s.col < 10).slice(0, 1)) {
@@ -28,9 +36,8 @@ export function buildWatchScenario(config, seed = config.seed || 'WATCH-2026') {
     const free = !front.some((u) => u.col === spot.col && u.row === spot.row) && !['WALL', 'GATE', 'RIVER', 'MOAT'].includes(scene.stage.grid[spot.row][spot.col]);
     if (unit && free) Object.assign(unit, { col: spot.col, row: spot.row, x: spot.col + .5, y: spot.row + .5, ambushSpotId: spot.id });
   }
-  const attackers = config.attackerTemper || 'BALANCED'; const defenders = config.enemyTemper || 'BALANCED';
   return { ...scene, seed, hanDeployments: front, chuDeployments: scene.chuPlan.placements, hanReserveGroups,
-    selectedStratagems: chooseWatchStratagems(attackers, 'HAN', seed), enemySelectedStratagems: chooseWatchStratagems(defenders, 'CHU', seed),
+    selectedStratagems: config.hanSkills || chooseWatchStratagems(attackers, 'HAN', seed), enemySelectedStratagems: config.chuSkills || chooseWatchStratagems(defenders, 'CHU', seed),
     watchMode: true, watchCommanders: { HAN: { temper: attackers }, CHU: { temper: defenders } },
     spending: { HAN: scene.stage.playerGold - draft._getRemainingGold(), CHU: scene.chuPlan.spentGold },
   };

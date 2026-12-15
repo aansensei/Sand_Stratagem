@@ -47,7 +47,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.baoxie.brief",
     "playerGold": 1080,
     "playerProvisions": 691,
-    "enemyBudget": 1480,
+    "enemyBudget": 2220,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -91,7 +91,7 @@ export const CAMPAIGN_STAGES = [
         "id": "NO_ARCHER_LOSSES",
         "descKey": "seal3.baoxie"
       },
-      "targetWinRate": 0.85,
+      "targetWinRate": 0.9,
       "aiProfile": {
         "commanderStyle": "OUTPOST_PATROL",
         "maxChaseGateGuard": 2,
@@ -113,7 +113,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chencang.brief",
     "playerGold": 1440,
     "playerProvisions": 920,
-    "enemyBudget": 1470,
+    "enemyBudget": 1400,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE",
@@ -163,7 +163,7 @@ export const CAMPAIGN_STAGES = [
         "id": "USE_DECOY_FAST_90",
         "descKey": "seal3.chencang"
       },
-      "targetWinRate": 0.78,
+      "targetWinRate": 0.85,
       "aiProfile": {
         "commanderStyle": "PASS_GARRISON",
         "maxChaseGateGuard": 1.8,
@@ -185,7 +185,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.yongcheng.brief",
     "playerGold": 1093,
     "playerProvisions": 700,
-    "enemyBudget": 840,
+    "enemyBudget": 1260,
     "allowedDoctrines": [
       "HAMMER_AND_ANVIL",
       "IRON_WALL"
@@ -235,7 +235,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CAVALRY_AMBUSH_WIN",
         "descKey": "seal3.yongcheng"
       },
-      "targetWinRate": 0.75,
+      "targetWinRate": 0.85,
       "aiProfile": {
         "commanderStyle": "OPEN_FIELD_BRACED",
         "maxChaseGateGuard": 2.2,
@@ -257,7 +257,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.feiqiu.brief",
     "playerGold": 1256,
     "playerProvisions": 804,
-    "enemyBudget": 1530,
+    "enemyBudget": 1340,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -309,7 +309,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CAPTURE_FLAG",
         "descKey": "seal3.feiqiu"
       },
-      "targetWinRate": 0.7,
+      "targetWinRate": 0.8,
       "aiProfile": {
         "commanderStyle": "FORD_KILLBOX",
         "maxChaseGateGuard": 1.8,
@@ -331,7 +331,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.lishan_citadel.brief",
     "playerGold": 1620,
     "playerProvisions": 960,
-    "enemyBudget": 980,
+    "enemyBudget": 940,
     "allowedDoctrines": [
       "IRON_WALL",
       "HAMMER_AND_ANVIL"
@@ -384,7 +384,7 @@ export const CAMPAIGN_STAGES = [
         "id": "NO_BESIEGE_WIN",
         "descKey": "seal3.lishan_citadel"
       },
-      "targetWinRate": 0.62,
+      "targetWinRate": 0.8,
       "aiProfile": {
         "commanderStyle": "DISCIPLINED_RESERVE",
         "maxChaseGateGuard": 1.8,
@@ -406,7 +406,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.hanyuan_island.brief",
     "playerGold": 1317,
     "playerProvisions": 843,
-    "enemyBudget": 1880,
+    "enemyBudget": 2820,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -461,7 +461,7 @@ export const CAMPAIGN_STAGES = [
         "id": "DEATH_GROUND_2",
         "descKey": "seal3.hanyuan_island"
       },
-      "targetWinRate": 0.65,
+      "targetWinRate": 0.75,
       "aiProfile": {
         "commanderStyle": "ISLAND_SCREEN",
         "maxChaseGateGuard": 2,
@@ -490,7 +490,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.linjin_bluff.brief",
     "playerGold": 1507,
     "playerProvisions": 964,
-    "enemyBudget": 1720,
+    "enemyBudget": 1300,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "HAMMER_AND_ANVIL"
@@ -545,7 +545,7 @@ export const CAMPAIGN_STAGES = [
         "id": "NO_SIEGE_RAM",
         "descKey": "seal3.linjin_bluff"
       },
-      "targetWinRate": 0.62,
+      "targetWinRate": 0.75,
       "aiProfile": {
         "commanderStyle": "OPEN_FLANK_TRAP",
         "maxChaseGateGuard": 1.8,
@@ -579,7 +579,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.anyi_ridge.brief",
     "playerGold": 1378,
     "playerProvisions": 882,
-    "enemyBudget": 1540,
+    "enemyBudget": 1560,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL",
@@ -637,7 +637,7 @@ export const CAMPAIGN_STAGES = [
         "id": "FAST_WIN_75",
         "descKey": "seal3.anyi_ridge"
       },
-      "targetWinRate": 0.6,
+      "targetWinRate": 0.7,
       "aiProfile": {
         "commanderStyle": "TERRACED_ARCHERS",
         "maxChaseGateGuard": 1.8,
@@ -666,7 +666,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.pingyang_road.brief",
     "playerGold": 1409,
     "playerProvisions": 902,
-    "enemyBudget": 1400,
+    "enemyBudget": 1540,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "HAMMER_AND_ANVIL"
@@ -723,7 +723,7 @@ export const CAMPAIGN_STAGES = [
         "id": "WIN_BEFORE_RELIEF_45",
         "descKey": "seal3.pingyang_road"
       },
-      "targetWinRate": 0.58,
+      "targetWinRate": 0.7,
       "aiProfile": {
         "commanderStyle": "DELAY_FOR_RELIEF",
         "maxChaseGateGuard": 2,
@@ -773,7 +773,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.puzhou_fort.brief",
     "playerGold": 1920,
     "playerProvisions": 1120,
-    "enemyBudget": 1520,
+    "enemyBudget": 2000,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "KILL_ZONE"
@@ -832,7 +832,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CAPTURE_FLAG",
         "descKey": "seal3.puzhou_fort"
       },
-      "targetWinRate": 0.52,
+      "targetWinRate": 0.65,
       "aiProfile": {
         "commanderStyle": "WEI_BAO_FLANK_RELIEF",
         "maxChaseGateGuard": 1.8,
@@ -877,7 +877,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jingxing.brief",
     "playerGold": 1645,
     "playerProvisions": 1053,
-    "enemyBudget": 2090,
+    "enemyBudget": 1970,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "KILL_ZONE",
@@ -939,7 +939,7 @@ export const CAMPAIGN_STAGES = [
         "id": "DEATH_GROUND_4",
         "descKey": "seal3.jingxing"
       },
-      "targetWinRate": 0.55,
+      "targetWinRate": 0.65,
       "aiProfile": {
         "commanderStyle": "CHEN_YU_SALLY",
         "maxChaseGateGuard": 2.2,
@@ -962,7 +962,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.taihang_defile.brief",
     "playerGold": 1501,
     "playerProvisions": 961,
-    "enemyBudget": 1960,
+    "enemyBudget": 2580,
     "allowedDoctrines": [
       "KILL_ZONE",
       "DECEPTIVE_TRAP"
@@ -1023,7 +1023,7 @@ export const CAMPAIGN_STAGES = [
         "id": "NO_FIRE_DEATHS_70",
         "descKey": "seal3.taihang_defile"
       },
-      "targetWinRate": 0.54,
+      "targetWinRate": 0.6,
       "aiProfile": {
         "commanderStyle": "SCORCHED_DEFILE",
         "maxChaseGateGuard": 1.8,
@@ -1076,7 +1076,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaocheng_depot.brief",
     "playerGold": 1713,
     "playerProvisions": 1096,
-    "enemyBudget": 1880,
+    "enemyBudget": 1240,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -1137,7 +1137,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CHU_SONGS_ROUT_2",
         "descKey": "seal3.gaocheng_depot"
       },
-      "targetWinRate": 0.52,
+      "targetWinRate": 0.6,
       "aiProfile": {
         "commanderStyle": "GRANARY_HOLD",
         "maxChaseGateGuard": 1.8,
@@ -1264,7 +1264,7 @@ export const CAMPAIGN_STAGES = [
         "id": "DESTROY_ALL_TOWERS",
         "descKey": "seal3.juyong_palisade"
       },
-      "targetWinRate": 0.5,
+      "targetWinRate": 0.6,
       "aiProfile": {
         "commanderStyle": "WATCHTOWER_SCREEN",
         "maxChaseGateGuard": 1.8,
@@ -1313,7 +1313,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jicheng_keep.brief",
     "playerGold": 2120,
     "playerProvisions": 1240,
-    "enemyBudget": 1100,
+    "enemyBudget": 3720,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL",
@@ -1376,7 +1376,7 @@ export const CAMPAIGN_STAGES = [
         "id": "FAST_WIN_85",
         "descKey": "seal3.jicheng_keep"
       },
-      "targetWinRate": 0.46,
+      "targetWinRate": 0.55,
       "aiProfile": {
         "commanderStyle": "ZANG_TU_CITADEL",
         "maxChaseGateGuard": 1.8,
@@ -1433,7 +1433,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.lixia_gate.brief",
     "playerGold": 1624,
     "playerProvisions": 1039,
-    "enemyBudget": 1450,
+    "enemyBudget": 3000,
     "allowedDoctrines": [
       "IRON_WALL",
       "HAMMER_AND_ANVIL"
@@ -1496,7 +1496,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CLEAR_2_CALTROPS_NO_CAV_HIT",
         "descKey": "seal3.lixia_gate"
       },
-      "targetWinRate": 0.48,
+      "targetWinRate": 0.55,
       "aiProfile": {
         "commanderStyle": "SPIKED_PERIMETER",
         "maxChaseGateGuard": 1.8,
@@ -1620,7 +1620,7 @@ export const CAMPAIGN_STAGES = [
         "id": "FLOOD_2_CHU",
         "descKey": "seal3.jishui_dyke"
       },
-      "targetWinRate": 0.48,
+      "targetWinRate": 0.55,
       "aiProfile": {
         "commanderStyle": "DYKE_HOLD",
         "maxChaseGateGuard": 1.8,
@@ -1709,7 +1709,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.linzi_crossroads.brief",
     "playerGold": 1685,
     "playerProvisions": 1078,
-    "enemyBudget": 1280,
+    "enemyBudget": 2070,
     "allowedDoctrines": [
       "KILL_ZONE",
       "DECEPTIVE_TRAP"
@@ -1772,7 +1772,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CAPTURE_FLAG",
         "descKey": "seal3.linzi_crossroads"
       },
-      "targetWinRate": 0.45,
+      "targetWinRate": 0.55,
       "aiProfile": {
         "commanderStyle": "COURTYARD_TRAP",
         "maxChaseGateGuard": 1.8,
@@ -1819,7 +1819,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaomi_ford.brief",
     "playerGold": 1919,
     "playerProvisions": 1228,
-    "enemyBudget": 3260,
+    "enemyBudget": 4190,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -1882,7 +1882,7 @@ export const CAMPAIGN_STAGES = [
         "id": "POSITIVE_PROV_65_SURVIVAL",
         "descKey": "seal3.gaomi_ford"
       },
-      "targetWinRate": 0.44,
+      "targetWinRate": 0.5,
       "aiProfile": {
         "commanderStyle": "CROSSING_OVERWATCH",
         "maxChaseGateGuard": 1.8,
@@ -1931,7 +1931,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.weishui_dam.brief",
     "playerGold": 2891,
     "playerProvisions": 1850,
-    "enemyBudget": 2940,
+    "enemyBudget": 4230,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "HAMMER_AND_ANVIL"
@@ -1994,7 +1994,7 @@ export const CAMPAIGN_STAGES = [
         "id": "WEISHUI_FLOOD_3_CHU",
         "descKey": "seal3.weishui_dam"
       },
-      "targetWinRate": 0.42,
+      "targetWinRate": 0.5,
       "aiProfile": {
         "commanderStyle": "LONG_JU_VANGUARD_CROSSING",
         "maxChaseGateGuard": 2.2,
@@ -2179,7 +2179,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gucheng_night.brief",
     "playerGold": 1988,
     "playerProvisions": 1272,
-    "enemyBudget": 2480,
+    "enemyBudget": 2010,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "HAMMER_AND_ANVIL"
@@ -2242,7 +2242,7 @@ export const CAMPAIGN_STAGES = [
         "id": "NO_SCOUTS_FAST_80",
         "descKey": "seal3.gucheng_night"
       },
-      "targetWinRate": 0.45,
+      "targetWinRate": 0.5,
       "aiProfile": {
         "commanderStyle": "NIGHT_AMBUSH",
         "maxChaseGateGuard": 2,
@@ -2287,7 +2287,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chengfu_chase.brief",
     "playerGold": 1808,
     "playerProvisions": 1157,
-    "enemyBudget": 1610,
+    "enemyBudget": 2410,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "XIANG_YU_VANGUARD"
@@ -2350,7 +2350,7 @@ export const CAMPAIGN_STAGES = [
         "id": "ZERO_ARCHER_LOSS_TO_FLANK",
         "descKey": "seal3.chengfu_chase"
       },
-      "targetWinRate": 0.42,
+      "targetWinRate": 0.5,
       "aiProfile": {
         "commanderStyle": "REARGUARD_PINCER",
         "maxChaseGateGuard": 2,
@@ -2419,7 +2419,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.dongcheng_mist.brief",
     "playerGold": 2057,
     "playerProvisions": 1316,
-    "enemyBudget": 1640,
+    "enemyBudget": 3340,
     "allowedDoctrines": [
       "KILL_ZONE",
       "XIANG_YU_VANGUARD"
@@ -2482,7 +2482,7 @@ export const CAMPAIGN_STAGES = [
         "id": "AMBUSH_AND_MAX_3_LOSSES",
         "descKey": "seal3.dongcheng_mist"
       },
-      "targetWinRate": 0.4,
+      "targetWinRate": 0.45,
       "aiProfile": {
         "commanderStyle": "LIT_KILLBOX_MIST",
         "maxChaseGateGuard": 1.8,
@@ -2533,7 +2533,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaixia.brief",
     "playerGold": 2891,
     "playerProvisions": 1850,
-    "enemyBudget": 2200,
+    "enemyBudget": 3800,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "IRON_WALL",
@@ -2599,7 +2599,7 @@ export const CAMPAIGN_STAGES = [
         "id": "CHU_SONGS_AFTER_BREACH",
         "descKey": "seal3.gaixia"
       },
-      "targetWinRate": 0.36,
+      "targetWinRate": 0.45,
       "aiProfile": {
         "commanderStyle": "XIANG_YU_LAST_STAND",
         "maxChaseGateGuard": 2,

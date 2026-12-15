@@ -48,6 +48,14 @@ export function renderCampaign(container, progress, { onPick, onReset }) {
     ).join('')}`;
 
   container.querySelector('[data-reset]').addEventListener('click', onReset);
+  const nextStage = CAMPAIGN_STAGES.find((stage) => isUnlocked(progress, stage.id) && !progress.records[stage.id]?.cleared) || CAMPAIGN_STAGES.at(-1);
+  const next = document.createElement('button'); next.className = 'cta-brush simple-primary';
+  next.textContent = `${t('simple.next')}: ${t(nextStage.nameKey)}`;
+  next.addEventListener('click', () => onPick(nextStage.id)); container.prepend(next);
+  const advanced = document.createElement('details'); advanced.className = 'advanced-drawer';
+  const summary = document.createElement('summary'); summary.textContent = t('simple.advanced'); advanced.append(summary);
+  for (const chapter of [...container.querySelectorAll('.camp-chapter')]) advanced.append(chapter);
+  advanced.append(container.querySelector('[data-reset]')); container.append(advanced);
   container.querySelectorAll('[data-stage]').forEach((node) => node.addEventListener('click', () => onPick(node.dataset.stage)));
 }
 
@@ -75,13 +83,14 @@ export function renderBriefing(container, stage, progress) {
   container.innerHTML = `
     <div class="camp-sub">${t(stage.subtitleKey)}</div>
     <h2 class="dialog-title" id="briefing-title">${t(stage.nameKey)}</h2>
-    <p>${t(stage.briefKey)}</p>
     ${objectiveBox}
+    <details class="advanced-drawer"><summary>${t('simple.advanced')}</summary>
+    <p>${t(stage.briefKey)}</p>
     <p class="small-note">${t('reserve.brief', reservePolicy(stage))}</p>
     ${UNLOCK_NOTES[order] ? `<p class="camp-unlock">${t(UNLOCK_NOTES[order])}</p>` : ''}
     ${commander}
     ${fields}
     <ul class="seal-goals">
       ${goals.map((goal, i) => `<li class="${seals[i] ? 'on' : ''}">${sealMarks([seals[i]])}<span>${goal}</span></li>`).join('')}
-    </ul>`;
+    </ul></details>`;
 }

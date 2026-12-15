@@ -4,6 +4,7 @@
 
 import {
   CAPTURE,
+  battleTimeLimit,
   FACTIONS,
   GAME_STATES,
   GRID_COLS,
@@ -55,6 +56,7 @@ import { unitPortrait } from './render/figures.js';
 import { CHU, GOLD, HAN, INK } from './render/ink.js';
 import { FxPool } from './render/fxPool.js';
 import { MenuScene } from './render/menuScene.js';
+import { ResultScene, formatDuration } from './ui/resultScene.js';
 import { soundEngine } from './audio/soundEngine.js';
 import { iconSvg } from './render/icons.js';
 import { BattleHud } from './ui/battleHud.js';
@@ -69,6 +71,8 @@ import { visibleFromSpot, AMBUSH_KINDS } from './sim/ambush.js';
 import { CUSTOM_PRESETS, CUSTOM_WEATHER, CUSTOM_TIMES, CUSTOM_OBJECTIVES, COMMAND_TEMPER } from './data/customOptions.js';
 import { buildWatchScenario } from './ai/watchBattle.js';
 import { StarterArmy } from './ai/armyDraft.js';
+import { draftArmy, placeFormation } from './data/armyPresets.js';
+import { SimpleSetup } from './ui/simpleSetup.js';
 
 if (typeof document !== 'undefined') installViewportGuards();
 
@@ -210,6 +214,7 @@ export class WarTableApp {
       },
     });
     this.scene = new MenuScene($('bg-canvas'));
+    this.resultScene = new ResultScene(document.querySelector('[data-screen="result"]'));
 
     this.battleHud = new BattleHud(
       {
@@ -241,6 +246,7 @@ export class WarTableApp {
     this._bindCustom();
     this._bindWarTable();
     this._bindInput();
+    this.simpleSetup = new SimpleSetup(this);
 
     soundEngine.setVolume(this.settings.volume / 100);
     this.board.setQuality(this.settings.quality);
@@ -266,10 +272,11 @@ export class WarTableApp {
       this.warBoardParent.prepend(this.boardStage); this.board.needsLayout = true;
     }
     document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.dataset.screen === name));
-    const war = name === 'war' || name === 'custom';
-    $('bg-canvas').classList.toggle('hidden', war);
-    if (war) this.scene.stop();
+    const hideMenuBg = name === 'war' || name === 'custom' || name === 'result';
+    $('bg-canvas').classList.toggle('hidden', hideMenuBg);
+    if (hideMenuBg) this.scene.stop();
     else this.scene.start();
+    if (previous === 'result' && name !== 'result') this.resultScene.stop();
 
     if (name === 'skirmish') this._renderSkirmish();
     if (name === 'custom') this._renderCustom();
@@ -284,12 +291,15 @@ export class WarTableApp {
       guide: '.back-btn',
       settings: '.back-btn',
       war: '#board-stage',
-      result: '#btn-next-stage',
+      result: '#btn-next-stage:not(.hidden), #btn-replay-same',
     }[name];
     document.querySelector(`[data-screen="${name}"] ${focus}`)?.focus({ preventScroll: true });
   }
 
   goBack() {
+    if (this.simpleSetup?.guide.open) { this.simpleSetup.guide.dispatchEvent(new Event('cancel', { cancelable: true })); return; }
+    const opened = document.querySelector('.screen.active details[open]');
+    if (opened && !document.querySelector('dialog[open]')) { opened.open = false; return; }
     if (this.confirmDialog.open) return this._answerConfirm(false);
     if (this.briefingDialog.open) return this.briefingDialog.close();
     if (this.pauseDialog.open) return this._resume();
@@ -566,6 +576,7 @@ export class WarTableApp {
     $('btn-to-deploy').addEventListener('click', () => {
       if (this._getTotalRecruited() === 0 || this.selectedStratagems?.size !== 5) return;
       this._reconcileDeploymentsWithRoster();
+      if (!this.hanDeployments.length) this._autoDeployHan();
       this._setState(GAME_STATES.DEPLOYMENT);
       soundEngine.playWarDrum(0.95);
     });
@@ -641,10 +652,15 @@ export class WarTableApp {
 
   _focusables() {
     const root = document.querySelector('dialog[open]') || document.querySelector('.screen.active');
-    return [...root.querySelectorAll('button:not(:disabled), input, [tabindex="0"]')].filter((el) => el.getClientRects().length);
+    return [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex="0"]')].filter((el) => el.getClientRects().length);
   }
 
   _onKey(e) {
+    if (this.screen === 'result' && this.resultScene.isPlayingIntro()) {
+      e.preventDefault();
+      this.resultScene.skip();
+      return undefined;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       this.goBack();
@@ -731,6 +747,13 @@ export class WarTableApp {
     else if (down(14) || ax < -0.6) arrow = 'ArrowLeft';
     else if (down(15) || ax > 0.6) arrow = 'ArrowRight';
 
+    if (this.screen === 'result' && this.resultScene.isPlayingIntro() && (arrow || down(0) || down(1) || down(9))) {
+      this.resultScene.skip();
+      this.inputDevice = 'gamepad';
+      this._syncHints();
+      this.padReady = now + 220;
+      return;
+    }
     if (arrow && document.activeElement?.tagName === 'SELECT') {
       const select = document.activeElement;
       const delta = arrow === 'ArrowUp' || arrow === 'ArrowLeft' ? -1 : 1;
@@ -738,7 +761,10 @@ export class WarTableApp {
       select.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (arrow) (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: arrow, bubbles: true }));
     else if (down(0)) {
-      if (document.activeElement === this.boardStage) {
+      if (document.activeElement?.tagName === 'SELECT') {
+        const items = this._focusables(); const index = items.indexOf(document.activeElement);
+        items[(index + 1) % items.length]?.focus();
+      } else if (document.activeElement === this.boardStage) {
         this.keyboardCursor = true;
         this._tapCell(this.cursor);
       } else document.activeElement?.click();
@@ -1126,10 +1152,11 @@ export class WarTableApp {
     if (this.state === GAME_STATES.LOGISTICS) this._updateLogisticsUI();
     if (this.state === GAME_STATES.DEPLOYMENT) this._updateDeploymentUI();
     if (this.state === GAME_STATES.BATTLE) this._updateBattleUI();
-    if (this.screen === 'result' && this.lastResult) this._renderResult(this.lastResult);
+    if (this.screen === 'result' && this.lastResult) this._renderResult(this.lastResult, { replayIntro: false });
     if (this._bannerKey) $('battle-banner').textContent = t(this._bannerKey);
     this._syncObjectiveBar();
     this._updateInspector();
+    this.simpleSetup?.sync();
   }
 
   _renderCampaign() {
@@ -1418,6 +1445,8 @@ export class WarTableApp {
         this.customPreview = this.watchSetup ? buildWatchScenario(this.customCfg) : buildCustomScenario(this.customCfg);
         if (!this.watchSetup) {
           const draft = new StarterArmy(this.customPreview.stage);
+          draft.recruited = draftArmy(draft.stage.playerGold, draft.stage.playerProvisions, undefined, this.customCfg.armyPreset || 'BALANCED');
+          draft._autoDeployHan();
           this.customPreview.hanDeployments = draft.hanDeployments.slice(0, Math.max(0, draft.hanDeployments.length - reservePolicy(this.customPreview.stage).han * 3));
         }
         this.customPreviewRevision = (this.customPreviewRevision || 0) + 1;
@@ -1426,6 +1455,7 @@ export class WarTableApp {
     }
     $('btn-custom-launch').disabled = !seedOk || !mapValid;
     this._syncCustomShareCode();
+    this.simpleSetup?.sync();
   }
 
   _paintCustomStroke(a, b) {
@@ -1478,7 +1508,7 @@ export class WarTableApp {
     g.fill();
   }
 
-  _startCustomBattle(overrideSeed = null) {
+  _startCustomBattle(overrideSeed = null, edit = false) {
     this.watchMode = false; this.watchOptions = null;
     const seed = overrideSeed || this.customCfg.seed || createSeedCode('CHU');
     this.isCustomMatch = true;
@@ -1506,9 +1536,12 @@ export class WarTableApp {
     this.returnToPause = false;
     this.lastSeals = null;
     this.unlocks = FULL_UNLOCKS;
+    this.formation = null;
+    this.armyPreset = this.customCfg.armyPreset || 'BALANCED';
     this._prepareLoadout();
+    if (this.customCfg.hanSkills) this.selectedStratagems = new Set(this.customCfg.hanSkills);
 
-    this._seedDefaultStarterRoster();
+    this.recruited = draftArmy(this.stage.playerGold, this.stage.playerProvisions, this.unlocks.units, this.customCfg.armyPreset || 'BALANCED');
     for (let i = 0; i < reservePolicy(this.stage).han; i++) this._buyReserve();
     if (this.hanReserveRosters.length < reservePolicy(this.stage).han || this._getTotalRecruited() <= this.hanReserveRosters.length * 3) {
       this.show('custom'); $('custom-share-status').textContent = t('custom.reserve_budget'); return;
@@ -1518,6 +1551,7 @@ export class WarTableApp {
     this.board.setStage(this.stage, `custom|${seed}|${this.customCfg.source}`, false);
     this._autoDeployHan();
     this._setState(GAME_STATES.DEPLOYMENT);
+    if (!edit) this._launchBattle();
   }
 
   _startWatchBattle(seedOverride = null, swap = false) {
@@ -1526,6 +1560,9 @@ export class WarTableApp {
     if (swap) {
       const attacker = this.customCfg.attackerTemper || 'BALANCED'; this.customCfg.attackerTemper = this.customCfg.enemyTemper || 'BALANCED'; this.customCfg.enemyTemper = attacker;
       const budget = this.customCfg.playerGold; this.customCfg.playerGold = this.customCfg.enemyBudget; this.customCfg.enemyBudget = budget;
+      for (const field of ['Army', 'Formation', 'Skills']) {
+        const value = this.customCfg[`han${field}`]; this.customCfg[`han${field}`] = this.customCfg[`chu${field}`]; this.customCfg[`chu${field}`] = value;
+      }
     }
     let scene;
     try { scene = buildWatchScenario(this.customCfg, seed); } catch { this.show('custom'); $('custom-share-status').textContent = t('custom.reserve_budget'); return; }
@@ -1552,7 +1589,7 @@ export class WarTableApp {
     $('btn-retreat').classList.toggle('hidden', this.watchMode);
     $('btn-p-retreat').classList.toggle('hidden', this.watchMode);
     $('command-battle').classList.toggle('hidden', this.watchMode);
-    $('stratagem-list').classList.toggle('hidden', this.watchMode);
+    $('stratagem-list').classList.remove('hidden');
     $('battle-stratagem-title').classList.toggle('hidden', this.watchMode);
     if (!this.watchMode || !this.engine?.commanders) return;
     for (const faction of [FACTIONS.HAN, FACTIONS.CHU]) {
@@ -1593,6 +1630,8 @@ export class WarTableApp {
     this.returnToPause = false;
     this.lastSeals = null;
     this.unlocks = this.stage.campaign?.unlocks ?? FULL_UNLOCKS;
+    this.formation = null;
+    this.armyPreset = 'AUTO';
     this._prepareLoadout();
 
     this._seedDefaultStarterRoster();
@@ -1600,6 +1639,26 @@ export class WarTableApp {
     this.show('war');
     this.board.setStage(this.stage, `${stageId}|${seed}`);
     this._setState(GAME_STATES.LOGISTICS);
+    this.simpleSetup?.showGuide();
+  }
+
+  _useArmyPreset(preset) {
+    this.hanReserveRosters = [];
+    this.recruited = draftArmy(this.stage.playerGold - (this.scouted ? SIEGE_CONSTANTS.SCOUT_GOLD_COST : 0), this.stage.playerProvisions / (1 + this.besiegeDays * SIEGE_CONSTANTS.PROVISIONS_PER_DAY_RATE), this.unlocks.units, preset);
+    this.hanDeployments = [];
+    this.armyPreset = preset;
+    this._updateLogisticsUI();
+    if (this.state === GAME_STATES.DEPLOYMENT) this._autoDeployHan();
+  }
+
+  _useFormation(kind) {
+    this.formation = kind;
+    const reserved = this._reservedTypeCounts();
+    const units = UNIT_ORDER.flatMap((type) => Array.from({ length: Math.max(0, this.recruited[type] - reserved[type]) }, () => this._createHanUnit(type, 0, 0)));
+    this.hanDeployments = placeFormation(this.stage, units, kind);
+    for (const unit of this.hanDeployments) unit.deathGround = isDeathGroundTile(this.stage, unit.col, unit.row);
+    this.selectedUnitId = null;
+    this._updateDeploymentUI();
   }
 
   _seedDefaultStarterRoster() {
@@ -1668,6 +1727,7 @@ export class WarTableApp {
     }
     }
     this._syncLoadout();
+    if (this.simpleSetup) this.simpleSetup.logisticsArmy.select.value = this.armyPreset || 'AUTO';
   }
 
   _syncLoadout() {
@@ -1676,9 +1736,9 @@ export class WarTableApp {
     $('deploy-loadout-count').textContent = $('loadout-count').textContent;
     for (const btn of [...$('loadout-list').children, ...$('deploy-loadout-list').children]) {
       const def = STRATAGEMS[btn.dataset.loadoutId];
-      const label = `${t(def.nameKey)}: ${t(def.descKey)}`;
+      const label = `${t(def.nameKey)}: ${t(`short.${def.id}`)}`;
       if (btn.textContent !== label) btn.textContent = label;
-      btn.title = t(def.descKey);
+      btn.title = t(`short.${def.id}`);
       btn.setAttribute('aria-pressed', String(this.selectedStratagems.has(def.id)));
       btn.disabled = !this.selectedStratagems.has(def.id) && this.selectedStratagems.size === 5;
     }
@@ -1690,6 +1750,7 @@ export class WarTableApp {
 
   _setState(nextState) {
     this.state = nextState;
+    this.simpleSetup?.resetWar();
     this.selectedUnitId = null;
     this.dragging = null;
     this.linePreviewCells = [];
@@ -2033,6 +2094,7 @@ export class WarTableApp {
   }
 
   _autoDeployHan() {
+    if (this.formation) return this._useFormation(this.formation);
     this.hanDeployments = [];
     this.selectedUnitId = null;
     const queue = [];
@@ -2333,7 +2395,7 @@ export class WarTableApp {
     }
     const selN = this.selectedBattleIds.size;
     $('replay-pill').classList.toggle('hidden', !this.replayMode);
-    $('order-bar').classList.toggle('hidden', this.replayMode || this.watchMode);
+    $('order-bar').classList.toggle('hidden', this.replayMode || this.watchMode || selN === 0);
     $('momentum-box').classList.add('hidden');
     $('order-sel-count').textContent = selN > 0 ? t('battle.selected_count', { n: selN }) : '';
     const hasSel = selN > 0 && !this.engine.finished;
@@ -2380,7 +2442,7 @@ export class WarTableApp {
       $('obj-timer').textContent = `${mm}:${ss}`;
     } else {
       $('obj-progress').textContent = t(`objective.${objType}.desc`);
-      const totalSec = objType === 'SURVIVE_RELIEF' ? (obj.surviveSeconds || 210) : Math.round(MAX_BATTLE_TICKS / SIM_TICK_RATE);
+      const totalSec = objType === 'SURVIVE_RELIEF' ? Math.min(obj.surviveSeconds || 210, battleTimeLimit(this.stage) / SIM_TICK_RATE) : Math.round(battleTimeLimit(this.stage) / SIM_TICK_RATE);
       const mm = Math.floor(totalSec / 60);
       const ss = String(totalSec % 60).padStart(2, '0');
       $('obj-timer').textContent = `${mm}:${ss}`;
@@ -2397,7 +2459,7 @@ export class WarTableApp {
     return 'result.rank.strategist';
   }
 
-  _renderResult(summary) {
+  _renderResult(summary, { replayIntro = true } = {}) {
     const isWin = summary.winner === FACTIONS.HAN;
     const banner = $('result-banner');
     banner.className = `result-banner ${isWin ? 'victory' : 'defeat'}`;
@@ -2424,13 +2486,23 @@ export class WarTableApp {
 
     const rows = [
       [t('hud.seed'), this.seed],
-      [t('result.stat.duration'), `${summary.elapsed.toFixed(1)}s`],
+      [t('result.stat.duration'), formatDuration(summary.elapsed, i18n.getLang())],
       [t('result.stat.gold_eff'), `${this._getRemainingGold()} / ${this.stage.playerGold}`],
       [t('result.stat.prov_eff'), `${this._getRemainingProvisions()}`],
       [t('result.stat.han_loss'), `${summary.hanCasualties} / ${summary.hanTotal}`],
       [t('result.stat.chu_loss'), `${summary.chuDefeated} / ${summary.chuTotal}`],
     ];
     $('result-stats').innerHTML = rows.map(([k, v]) => `<div class="stat-tile"><span>${k}</span><strong>${v}</strong></div>`).join('');
+    const story = this.isCustomMatch ? null : this.stage.campaign;
+    const hasNextStage = Boolean(story && isWin && CAMPAIGN_STAGES[stageIndex(this.stage.id) + 1]);
+    this.resultScene.present({
+      summary,
+      isWin,
+      watchMode: this.watchMode,
+      provisionsLeft: this._getRemainingProvisions(),
+      hasNextStage,
+      replayIntro,
+    });
   }
 
   _renderCampaignResult(isWin) {

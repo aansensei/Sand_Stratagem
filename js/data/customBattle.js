@@ -1,6 +1,6 @@
 // Custom Battle scenario builder, 24x14 map reachability validator, and safe SS2 share codes.
 
-import { GRID_COLS, GRID_ROWS, HAN_DEPLOY_MAX_COL, TERRAIN, TERRAIN_CONFIG } from '../core/constants.js';
+import { GRID_COLS, GRID_ROWS, HAN_DEPLOY_MAX_COL, TERRAIN, TERRAIN_CONFIG, UNIT_STATS } from '../core/constants.js';
 import { SeededRNG } from '../core/rng.js';
 import { buildWeatherForecast } from '../sim/weather.js';
 import { buildAmbushSpots, placeDefenderAmbushes } from '../sim/ambush.js';
@@ -9,6 +9,7 @@ import { composeEnemyArmy } from '../ai/aiComposer.js';
 import { deployEnemyArmy } from '../ai/aiDeployer.js';
 import { buildStageInstance } from './stages.js';
 import { normalizeCustomOptions, applyCustomMapOptions, applyCustomRules, mirrorStage } from './customOptions.js';
+import { draftArmy, placeFormation } from './armyPresets.js';
 
 const CODE_TERRAINS = [
   TERRAIN.PLAIN,
@@ -281,7 +282,13 @@ export function buildCustomScenario(cfg) {
   stage.ambushSpots = options.ambushSpots || buildAmbushSpots(stage, seed);
   applyCustomRules(stage, options);
   const composed = composeEnemyArmy(stage.enemyBudget, doctrine, rng.fork('composer'));
+  if (options.chuArmy !== 'AUTO') {
+    const counts = draftArmy(stage.enemyBudget, Infinity, undefined, options.chuArmy);
+    composed.roster = Object.entries(counts).flatMap(([type, count]) => Array(count).fill(type));
+    composed.spentGold = composed.roster.reduce((n, type) => n + UNIT_STATS[type].goldCost, 0);
+  }
   const deployed = deployEnemyArmy(stage, composed.roster, doctrine, rng.fork('deployer'));
+  if (options.chuFormation !== 'AUTO') deployed.placements = placeFormation(stage, deployed.placements, options.chuFormation, 'CHU');
   placeDefenderAmbushes(stage, deployed.placements);
   if (options.mirror) {
     stage = mirrorStage(stage);

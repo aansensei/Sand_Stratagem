@@ -4,6 +4,7 @@
 
 import {
   BATTLE_PHASES,
+  battleTimeLimit,
   CAPTURE,
   COMBAT_PACING,
   DEATH_GROUND_BUFF,
@@ -121,6 +122,7 @@ export class BattleEngine {
     this.weather = new BattlefieldWeather(stage.weatherForecast);
 
     this.tickRate = SIM_TICK_RATE;
+    this.maxTicks = battleTimeLimit(stage);
     this.fixedDt = SIM_FIXED_DT;
     this.tick = 0;
     this.lastActionTick = 0;
@@ -846,8 +848,8 @@ export class BattleEngine {
 
   // Returns true when height difference or an intervening wall/shut gate blocks melee combat.
   isMeleeBlocked(attacker, defender) {
-    const attackerOnWall = attacker._isOnWall ?? this.isOnWall(attacker);
-    const defenderOnWall = defender._isOnWall ?? this.isOnWall(defender);
+    const attackerOnWall = this.isOnWall(attacker);
+    const defenderOnWall = this.isOnWall(defender);
     if (attackerOnWall !== defenderOnWall) return true;
 
     const ac = Math.floor(attacker.x);
@@ -2146,6 +2148,8 @@ export class BattleEngine {
 
   getSpeedMult(u) {
     let mult = this.getStaminaEffects(u).speedMult * this.weather.speedMult(u) * this.commandSystem.speedMult(u);
+    // Opening maps allow a little more time to read the front without adding squad health.
+    if (this._pacing === COMBAT_PACING.BATTLE && !this.stage.customBattle && this.stage.campaign?.order >= 1 && this.stage.campaign.order <= 10 && this.objective.type !== OBJECTIVE_TYPES.HOLD_POINT) mult *= .8;
     if (this.getFactionStratagems(u.faction)?.nightRaidTimer > 0) {
       mult *= 1.35;
     }
@@ -3281,7 +3285,7 @@ export class BattleEngine {
       this._finishBattle(FACTIONS.HAN, 'ROUT');
     } else if (activeHan === 0) {
       this._finishBattle(FACTIONS.CHU, 'DEFEAT');
-    } else if (this.tick >= MAX_BATTLE_TICKS || this._isStalled()) {
+    } else if (this.tick >= this.maxTicks || this._isStalled()) {
       this._finishBattle(
         activeHan >= activeChu ? FACTIONS.HAN : FACTIONS.CHU,
         activeHan >= activeChu ? 'ROUT' : 'TIMEOUT'
@@ -3299,7 +3303,7 @@ export class BattleEngine {
 
   getObjectiveStatus() {
     const obj = this.objective;
-    const maxSec = obj.type === OBJECTIVE_TYPES.SURVIVE_RELIEF ? obj.surviveSeconds : MAX_BATTLE_TICKS / this.tickRate;
+    const maxSec = obj.type === OBJECTIVE_TYPES.SURVIVE_RELIEF ? Math.min(obj.surviveSeconds, this.maxTicks / this.tickRate) : this.maxTicks / this.tickRate;
     const timeLeftSec = Math.max(0, maxSec - this.elapsed);
     if (obj.type === OBJECTIVE_TYPES.KILL_COMMANDER) {
       const cmdr = this.commanderId ? this.units.find((u) => u.id === this.commanderId) : null;

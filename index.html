@@ -15,6 +15,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@500;700;800&family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/result.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -22,6 +23,10 @@
     <filter id="rough" x="-10%" y="-60%" width="120%" height="220%">
       <feTurbulence type="fractalNoise" baseFrequency="0.09 0.5" numOctaves="3" seed="7"/>
       <feDisplacementMap in="SourceGraphic" scale="6"/>
+    </filter>
+    <filter id="calligraphy-rough" x="-12%" y="-12%" width="124%" height="124%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.045 0.08" numOctaves="3" seed="11" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="4.8" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
     <symbol id="brush" viewBox="0 0 500 30" preserveAspectRatio="none">
       <g fill="#141110" filter="url(#rough)">
@@ -489,23 +494,46 @@
   </section>
 
   <section class="screen" data-screen="result">
-    <div class="sheet-stage">
-      <div class="ink-sheet">
-        <div id="watch-result-summary" class="hidden"></div>
-        <div class="result-head">
+    <canvas id="result-canvas" aria-hidden="true"></canvas>
+    <div class="result-wash" aria-hidden="true"></div>
+    <div class="result-stage">
+      <header class="result-hero">
+        <div class="result-glyph-wrap">
+          <svg id="result-glyph" viewBox="0 0 240 240" aria-hidden="true"></svg>
+          <svg class="result-chop" id="result-chop" viewBox="0 0 32 32" aria-hidden="true"><use href="#seal"/></svg>
+        </div>
+        <div class="result-subline">
           <h2 class="result-banner" id="result-banner"></h2>
           <div class="result-rank" id="result-rank"></div>
         </div>
-        <p id="result-reason"></p>
-        <p class="result-line hidden" id="result-line"></p>
-        <ul class="seal-goals hidden" id="result-seals"></ul>
-        <div class="doctrine-reveal">
-          <div class="stat-label" data-i18n="result.doctrine_revealed"></div>
-          <strong id="result-doctrine-name"></strong>
-          <p id="result-doctrine-desc"></p>
+      </header>
+      <div class="result-report">
+        <svg class="result-rule r-step r-step-1" aria-hidden="true"><use href="#brush"/></svg>
+        <div class="r-step r-step-1">
+          <div id="watch-result-summary" class="hidden"></div>
+          <p id="result-reason"></p>
+          <p class="result-line hidden" id="result-line"></p>
         </div>
-        <div class="result-grid" id="result-stats"></div>
-        <div class="result-actions">
+        <ul class="seal-goals hidden r-step r-step-2" id="result-seals"></ul>
+        <svg class="result-rule r-step r-step-3" aria-hidden="true"><use href="#brush"/></svg>
+        <div class="result-highlights r-step r-step-3" id="result-highlights"></div>
+        <div class="result-hint hidden r-step r-step-4" id="result-hint">
+          <span class="result-hint-label" data-i18n="result.hint_label"></span>
+          <p id="result-hint-text"></p>
+        </div>
+        <div class="result-more-row r-step r-step-5">
+          <button class="result-more-btn" id="btn-result-more" type="button" aria-expanded="false" data-i18n="result.more_details"></button>
+        </div>
+        <div class="result-details hidden" id="result-details">
+          <div class="doctrine-reveal">
+            <div class="stat-label" data-i18n="result.doctrine_revealed"></div>
+            <strong id="result-doctrine-name"></strong>
+            <p id="result-doctrine-desc"></p>
+          </div>
+          <div class="result-grid" id="result-stats"></div>
+        </div>
+        <svg class="result-rule r-step r-step-5" aria-hidden="true"><use href="#brush"/></svg>
+        <div class="result-actions r-step r-step-5">
           <button class="ink-btn han" id="btn-next-stage" data-i18n="result.next_stage"></button>
           <button class="ink-btn hidden" id="btn-watch-replay" data-i18n="result.watch_replay"></button>
           <button class="ink-btn" id="btn-replay-same" data-i18n="result.replay_same"></button>
@@ -514,6 +542,7 @@
         </div>
       </div>
     </div>
+    <p class="result-skip-hint" id="result-skip-hint" data-i18n="result.skip_hint"></p>
   </section>
 </div>
 

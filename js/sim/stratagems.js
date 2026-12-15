@@ -1,4 +1,4 @@
-// Resolves the selected single use stratagems and their temporary field effects.
+// Resolves rechargeable stratagems and their temporary field effects.
 
 import { FACTIONS, GRID_COLS, GRID_ROWS, STRATAGEMS, TERRAIN } from '../core/constants.js';
 
@@ -38,7 +38,7 @@ export class StratagemManager {
   canUse(id, engine = null) {
     const def = STRATAGEMS[id];
     if (!def) return false;
-    if (!this.selected.has(id) || this.used[id]) return false;
+    if (!this.selected.has(id)) return false;
     if ((this.cooldowns[id] || 0) > 0) return false;
     const cost = this.getMomentumCost(id);
     if (cost > 0 && engine && (engine.momentum || 0) < cost) return false;
@@ -63,7 +63,7 @@ export class StratagemManager {
     const commitUse = () => {
       this.used[id] = true;
       this.usedCount[id] = (this.usedCount[id] || 0) + 1;
-      this.cooldowns[id] = 0;
+      this.cooldowns[id] = def.cooldown;
       if (cost > 0 && engine) {
         engine.momentum = Math.max(0, (engine.momentum || 0) - cost);
       }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   BATTLE_PHASES,
+  battleTimeLimit,
   FACTIONS,
   GRID_COLS,
   GRID_ROWS,
@@ -17,6 +18,7 @@ import { soundEngine } from '../js/audio/soundEngine.js';
 import { CAMPAIGN_STAGES } from '../js/data/campaign.js';
 import { BattleEngine } from '../js/sim/battleEngine.js';
 import { buildScenario, createEngine } from '../js/sim/scenario.js';
+import { StarterArmy } from '../js/ai/armyDraft.js';
 
 function makeSiegeStage() {
   const grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(TERRAIN.PLAIN));
@@ -34,8 +36,9 @@ function makeSiegeStage() {
   };
 }
 
-test('Task A: 10-minute hard limit, phase i18n keys, and headless-safe horn/drum transitions', () => {
-  assert.equal(MAX_BATTLE_TICKS, 600 * SIM_TICK_RATE);
+test('Task A: five minute opening limit, eight minute later limit, phase labels and headless audio', () => {
+  assert.equal(MAX_BATTLE_TICKS, 480 * SIM_TICK_RATE);
+  for (let order = 1; order <= 24; order++) assert.equal(battleTimeLimit({ campaign: { order } }), (order <= 10 ? 300 : 480) * SIM_TICK_RATE);
   for (const lang of ['en', 'vi']) {
     for (const key of ['phase.APPROACH', 'phase.WALL_CLASH', 'phase.KEEP_STORM', 'banner.phase.wall_clash', 'banner.phase.keep_storm', 'banner.chu_reserve_wave', 'banner.chu_final_reserve']) {
       assert.ok(DICTIONARY[lang][key], `Missing ${lang}.${key}`);
@@ -155,38 +158,19 @@ test('Task A: campaign stages hold layered Chu reserve waves that enter during b
   assert.ok(engine.units.some((u) => u.faction === FACTIONS.CHU && u.aiRole === 'RESERVE' && u.stamina === STAMINA.MAX));
 });
 
-test('Task A: campaign battle median duration is 4 to 6 minutes across representative stages with <= 10m cap', () => {
-  const sampleIds = ['baoxie', 'chencang', 'lishan_citadel', 'pingyang_road', 'pengcheng_river', 'puzhou_fort', 'xiapi_flood', 'gaixia'];
+test('Task A: opening median targets two to four minutes with 15s seed tolerance and five or eight minute caps', () => {
   const durations = [];
-  for (const id of sampleIds) {
-    const { stage, doctrine, chuPlan } = buildScenario(id, 'TA-DUR');
-    const han = [];
-    const used = new Set();
-    let g = stage.playerGold;
-    let i = 0;
-    const types = stage.campaign.unlockedUnits || [UNIT_TYPES.INFANTRY, UNIT_TYPES.ARCHER, UNIT_TYPES.CAVALRY];
-    while (g >= 45 && han.length < 44 && i < 60) {
-      const t = types[i % types.length];
-      const cost = (i % 5 === 0 ? 55 : 42);
-      for (let tr = 0; tr < 30; tr++) {
-        const col = 2 + ((i + tr) % 7);
-        const row = 1 + ((i * 3 + tr) % 12);
-        const key = `${col},${row}`;
-        if (!used.has(key) && stage.grid[row][col] !== TERRAIN.RIVER && stage.grid[row][col] !== TERRAIN.WALL && stage.grid[row][col] !== TERRAIN.MOAT) {
-          used.add(key);
-          han.push({ id: `h_${i}`, faction: FACTIONS.HAN, type: t, col, row });
-          g -= cost;
-          break;
-        }
-      }
-      i++;
-    }
-    const eng = createEngine({ stage, hanDeployments: han, chuDeployments: chuPlan.placements, doctrine, seed: 'TA-DUR' });
-    const res = eng.runToCompletion();
-    durations.push(res.elapsed);
-    assert.ok(res.elapsed <= 600.05, `${id} exceeded 10-minute hard limit: ${res.elapsed}s`);
+  for (const def of CAMPAIGN_STAGES) {
+    const seed = 'BAL-0000';
+    const { stage, doctrine, chuPlan } = buildScenario(def.id, seed);
+    const han = new StarterArmy(stage).hanDeployments;
+    const eng = createEngine({ stage, hanDeployments: han, chuDeployments: chuPlan.placements, doctrine, seed });
+    const result = eng.runToCompletion();
+    if (def.campaign.order <= 10) durations.push(result.elapsed);
+    assert.ok(result.elapsed <= battleTimeLimit(stage) / SIM_TICK_RATE + .05, `${def.id} exceeded its hard limit: ${result.elapsed}s`);
   }
   durations.sort((a, b) => a - b);
-  const median = (durations[3] + durations[4]) * 0.5;
-  assert.ok(median >= 210 && median <= 390, `Expected median near 4-6 min (240-360s), got ${median.toFixed(1)}s (${durations.map((d) => d.toFixed(0)).join(',')})`);
+  const median = (durations[4] + durations[5]) * .5;
+  const tolerance = 15;
+  assert.ok(median >= 120 - tolerance && median <= 240 + tolerance, `Expected opening median near 120 to 240s with ${tolerance}s tolerance, got ${median.toFixed(1)}s (${durations.map((d) => d.toFixed(0)).join(',')})`);
 });

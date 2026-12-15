@@ -1,6 +1,7 @@
 // Shared bounds keep the editor, share codes and headless custom scenarios consistent.
-import { OBJECTIVE_TYPES, TERRAIN, UNIT_ORDER } from '../core/constants.js';
+import { OBJECTIVE_TYPES, TERRAIN, UNIT_ORDER, STRATAGEMS } from '../core/constants.js';
 import { AMBUSH_KINDS } from '../sim/ambush.js';
+import { ARMY_PRESETS, FORMATIONS } from './armyPresets.js';
 
 export const CUSTOM_PRESETS = ['FORTRESS', 'OPEN', 'RIVER', 'RUINS'];
 export const CUSTOM_WEATHER = ['RANDOM', 'CLEAR', 'RAIN', 'STORM'];
@@ -10,6 +11,19 @@ export const CUSTOM_OBJECTIVES = ['AUTO', ...Object.values(OBJECTIVE_TYPES)];
 
 export function normalizeCustomOptions(cfg) {
   const values = {};
+  for (const key of ['armyPreset', 'hanArmy', 'chuArmy']) {
+    values[key] = cfg[key] ?? (key === 'armyPreset' ? 'BALANCED' : 'AUTO');
+    if (!['AUTO', ...Object.keys(ARMY_PRESETS)].includes(values[key])) return null;
+  }
+  for (const key of ['hanFormation', 'chuFormation']) {
+    values[key] = cfg[key] ?? 'AUTO';
+    if (!['AUTO', ...FORMATIONS].includes(values[key])) return null;
+  }
+  for (const key of ['hanSkills', 'chuSkills']) {
+    values[key] = cfg[key] ?? null;
+    if (values[key] !== null && (!Array.isArray(values[key]) || values[key].length !== 5 || new Set(values[key]).size !== 5 || values[key].some((id) => !STRATAGEMS[id]))) return null;
+    if (values[key]) values[key] = values[key].slice();
+  }
   if (cfg.mirror !== undefined && typeof cfg.mirror !== 'boolean') return null;
   values.mirror = Boolean(cfg.mirror);
   for (const [key, allowed, fallback] of [['preset', CUSTOM_PRESETS, 'FORTRESS'], ['weather', CUSTOM_WEATHER, 'RANDOM'], ['timeOfDay', CUSTOM_TIMES, 'DAY'], ['objective', CUSTOM_OBJECTIVES, 'AUTO'], ['enemyTemper', COMMAND_TEMPER, 'BALANCED'], ['attackerTemper', COMMAND_TEMPER, 'BALANCED']]) {

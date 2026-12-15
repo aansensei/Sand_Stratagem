@@ -5,6 +5,7 @@
 import { CAMPAIGN_STRINGS } from '../data/campaignStrings.js';
 import { BATTLE_STRINGS } from '../data/battleStrings.js';
 import { COMMAND_STRINGS } from '../data/commandStrings.js';
+import { SIMPLE_STRINGS } from '../data/simpleStrings.js';
 
 const STORAGE_KEY = 'sand_stratagem_lang';
 
@@ -390,8 +391,8 @@ export const DICTIONARY = {
     'scout.DECEPTIVE_TRAP.north': 'Thám báo: Cánh bắc trông sơ hở bất thường, nhưng khói bếp và dấu chân cho thấy phục binh đang chờ sau cổ chai.',
     'scout.DECEPTIVE_TRAP.south': 'Thám báo: Cổng nam dường như ít quân gác, song nội thành và rừng sát vách ẩn giấu sát cơ.',
 
-    'result.victory': 'ĐẠI THẮNG!',
-    'result.defeat': 'THẤT BẠI!',
+    'result.victory': 'Đại Thắng',
+    'result.defeat': 'Thất Bại',
     'result.victory_flag': 'Quân Hán đã đoạt được Soái Kỳ giữa đại bản doanh Sở!',
     'result.victory_rout': 'Toàn bộ quân Sở đã bị tiêu diệt hoặc tan rã vỡ trận!',
     'result.defeat_msg': 'Đội quân Hán đã gục ngã trước phòng tuyến kiên cố của quân Sở.',
@@ -410,6 +411,19 @@ export const DICTIONARY = {
     'result.replay_new': 'Đổi Thế Trận Mới',
     'result.next_stage': 'Chiến Dịch Tiếp Theo →',
     'result.back_menu': 'Về Sa Bàn Chính',
+    'result.skip_hint': 'Chạm hoặc nhấn phím bất kỳ để bỏ qua',
+    'result.more_details': 'Chi tiết trận đấu ▾',
+    'result.less_details': 'Thu gọn chi tiết ▴',
+    'result.hint_label': 'Kế cho lần sau',
+    'result.hint.timeout': 'Hãy mang thêm công thành xa hoặc công binh để phá cổng sớm hơn và tập trung đánh thẳng vào mục tiêu chính.',
+    'result.hint.train_lost': 'Hãy xếp thuẫn binh và thương binh đi sát hai bên đoàn xe công thành, đồng thời quét sạch phục binh phía trước.',
+    'result.hint.starving': 'Quân số quá lớn làm cạn lương và tụt sĩ khí. Hãy giảm bớt vài đạo quân hoặc rút ngắn số ngày vây thành.',
+    'result.hint.doctrine.IRON_WALL': 'Quân Sở đang cố thủ Thiết Bích. Hãy dùng xe bắn đá, công binh phá tường hoặc vây thành trước để bào mòn cổng.',
+    'result.hint.doctrine.HAMMER_AND_ANVIL': 'Quân Sở chờ kỵ binh đánh tạt sườn. Hãy bố trí thương binh khóa hai cánh và giữ đội hình chặt trước khi xung phong.',
+    'result.hint.doctrine.KILL_ZONE': 'Cung nỏ Sở giăng sẵn mưa tên trên tường. Hãy dùng thuẫn binh đi đầu che tên, kết hợp khói mù hoặc hỏa công để áp sát.',
+    'result.hint.doctrine.XIANG_YU_VANGUARD': 'Tiên phong Sở sẽ mở cổng đánh phủ đầu rất mạnh. Hãy đặt thương binh và thuẫn binh đón trực diện rồi phản công khi địch thấm mệt.',
+    'result.hint.doctrine.DECEPTIVE_TRAP': 'Đừng vội dồn toàn quân vào cửa ngõ trống trải. Hãy cử trinh sát trước và đưa bộ binh hạng nặng mở đường qua chỗ phục kích.',
+    'result.hint.general': 'Hãy trinh sát trước khi dàn trận, chọn binh chủng khắc chế quân Sở và giữ mưu kế cho khoảnh khắc phá vỡ thế giằng co.',
   },
 
   en: {
@@ -793,8 +807,8 @@ export const DICTIONARY = {
     'scout.DECEPTIVE_TRAP.north': 'Scout Report: The northern lane appears oddly undefended, yet smoke and tracks betray ambushers right behind the choke.',
     'scout.DECEPTIVE_TRAP.south': 'Scout Report: The southern gate looks lightly held, but scouts suspect a coiled trap just beyond the breach.',
 
-    'result.victory': 'VICTORY!',
-    'result.defeat': 'DEFEAT!',
+    'result.victory': 'Victory',
+    'result.defeat': 'Defeat',
     'result.victory_flag': 'Han forces have captured the Chu Command Flag inside the citadel!',
     'result.victory_rout': 'All Chu combat forces have been eliminated or routed from the field!',
     'result.defeat_msg': 'The Han expedition has collapsed against the Chu defenses.',
@@ -813,6 +827,19 @@ export const DICTIONARY = {
     'result.replay_new': 'Roll New Seed',
     'result.next_stage': 'Next Campaign →',
     'result.back_menu': 'Return to Menu',
+    'result.skip_hint': 'Tap or press any key to skip',
+    'result.more_details': 'More details ▾',
+    'result.less_details': 'Hide details ▴',
+    'result.hint_label': 'Next time',
+    'result.hint.timeout': 'Bring more siege engines or engineers to breach earlier, and push straight for the primary objective instead of stalling.',
+    'result.hint.train_lost': 'Escort the siege train closely with heavy shields and spearmen, and clear flanking ambushers before the wagons advance.',
+    'result.hint.starving': 'Your army ran short of provisions and lost morale. Trim a few squads or reduce besiege days so your troops stay fed.',
+    'result.hint.doctrine.IRON_WALL': 'Chu held behind an Iron Wall. Bring trebuchets or engineers to breach stone, or besiege for a day to weaken the gates.',
+    'result.hint.doctrine.HAMMER_AND_ANVIL': 'Chu waited to strike your flanks with cavalry. Anchor both wings with spearmen before committing your center.',
+    'result.hint.doctrine.KILL_ZONE': 'Chu crossbows controlled the approaches. Lead with heavy shields to absorb bolts, and use smoke or fire to close the gap.',
+    'result.hint.doctrine.XIANG_YU_VANGUARD': 'The Chu vanguard sallies out early and hits hard. Brace spearmen and shields in front, then counterattack once their charge spends itself.',
+    'result.hint.doctrine.DECEPTIVE_TRAP': 'That open lane hides an ambush. Scout before deploying and send armored infantry first to spring the trap safely.',
+    'result.hint.general': 'Scout the garrison before deploying, match unit counters against the Chu frontline, and save stratagems for the decisive breach.',
   },
 };
 
@@ -907,7 +934,7 @@ class I18nManager {
   }
 }
 
-for (const lang of ['vi', 'en']) Object.assign(DICTIONARY[lang], CAMPAIGN_STRINGS[lang], BATTLE_STRINGS[lang], COMMAND_STRINGS[lang]);
+for (const lang of ['vi', 'en']) Object.assign(DICTIONARY[lang], CAMPAIGN_STRINGS[lang], BATTLE_STRINGS[lang], COMMAND_STRINGS[lang], SIMPLE_STRINGS[lang]);
 
 export const i18n = new I18nManager();
 export const t = (key, params) => i18n.t(key, params);

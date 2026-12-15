@@ -68,7 +68,7 @@ test('Phase 5 squad orders: HOLD, MOVE, FALL_BACK, FOCUS, ADVANCE, and artillery
   assert.equal(inf.playerOrder, null);
 });
 
-test('Five selected stratagems remain single use even after time and momentum recover', () => {
+test('Five selected stratagems recharge without consuming momentum', () => {
   const stage = makeP5Stage();
   const engine = new BattleEngine({
     stage,
@@ -108,12 +108,12 @@ test('Five selected stratagems remain single use even after time and momentum re
   assert.equal(engine.activateStratagem('FEIGNED_RETREAT', null), true);
   assert.equal(engine.stratagems.feignedRetreat.phase, 'RETREAT');
 
-  // Momentum and elapsed time never restore a spent stratagem.
+  // A skill cannot be recast before its cooldown, and needs no second resource.
   assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), true);
   assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), false);
   for (let i = 0; i < 600; i++) engine.stepTick();
-  engine.addMomentum(60);
-  assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), false);
+  engine.momentum = 0;
+  assert.equal(engine.activateStratagem('DECOY', { x: 12.5, y: 6.5 }), true);
 });
 
 test('Phase 5 mixed battle with player orders, artillery aim, and momentum stratagems replays bit-exact', () => {

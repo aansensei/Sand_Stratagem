@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { FACTIONS, UNIT_TYPES } from '../js/core/constants.js';
 import { BattleEngine } from '../js/sim/battleEngine.js';
 import { buildScenario, createEngine, runBattleScenario } from '../js/sim/scenario.js';
+import { TERRAIN } from '../js/core/constants.js';
 
 const HAN_FORCE = [
   { id: 'han_1', faction: FACTIONS.HAN, type: UNIT_TYPES.INFANTRY, col: 4, row: 4 },
@@ -55,7 +56,7 @@ test('live stratagem activations are logged by tick and replay identically', () 
   );
 });
 
-test('stratagems cannot be reused or activated after battle completion', () => {
+test('stratagems cannot bypass recharge or activate after battle completion', () => {
   const { stage, doctrine, chuPlan } = buildScenario('chencang', 'CHU-5555');
   const engine = new BattleEngine({
     stage,
@@ -96,4 +97,20 @@ test('DECOY taunts nearby Chu units and CHU_SONGS drains morale with besiege bon
   assert.equal(engine.activateStratagem('CHU_SONGS', { x: chuUnit.x, y: chuUnit.y }), true);
   // Base 25 + 6 * 2 besiege days = 37 morale drain
   assert.equal(chuUnit.morale, Math.max(0, startMorale - 37));
+});
+
+test('multiple casts of the same skill recharge and replay on the exact same ticks', () => {
+  const stage = { id: 'recharge', grid: Array.from({ length: 14 }, () => Array(24).fill(TERRAIN.PLAIN)), gates: [], flagPos: { col: 23, row: 13 } };
+  const options = { stage, seed: 'RECHARGE', doctrine: { id: 'IRON_WALL' },
+    hanDeployments: [{ id: 'han', type: 'HEAVY_SHIELD', col: 1, row: 1 }],
+    chuDeployments: [{ id: 'chu', type: 'HEAVY_SHIELD', col: 22, row: 12 }] };
+  const live = new BattleEngine(options);
+  assert.ok(live.activateStratagem('DECOY', { x: 1.5, y: 1.5 }));
+  while (live.tick < 541) live.stepTick();
+  assert.equal(live.finished, false);
+  assert.ok(live.activateStratagem('DECOY', { x: 2.5, y: 2.5 }));
+  const result = live.runToCompletion();
+  const replay = new BattleEngine({ ...options, scheduledInputs: live.getInputLog() });
+  assert.deepEqual(replay.runToCompletion(), result);
+  assert.equal(replay.stratagems.usedCount.DECOY, 2);
 });

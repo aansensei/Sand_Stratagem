@@ -6,6 +6,7 @@ import { CAMPAIGN_STAGES } from '../js/data/campaign.js';
 import { buildScenario, createEngine } from '../js/sim/scenario.js';
 import { BenchmarkCommander } from './benchmarkPolicy.js';
 import { FACTIONS } from '../js/core/constants.js';
+import { COMBAT_PACING, SIM_TICK_RATE } from '../js/core/constants.js';
 
 if (!isMainThread) {
   parentPort.on('message', ({ stageId, sample, scale = 1, playerScale = 1, enemyBudget, playerGold, playerProvisions, measurementBudget }) => {
@@ -42,8 +43,13 @@ if (!isMainThread) {
   }
   const jobs = stages.flatMap((s) => Array.from({ length: samples }, (_, sample) => ({ stageId: s.id, sample, scale, playerScale }))).filter((job) => !results.some((r) => r.stageId === job.stageId && r.sample === job.sample));
   const started = Date.now();
-  const report = () => ({ policy: 'Starter roster, automatic deployment, no player orders, no stratagems, no siege days. Measures this policy, not human skill.', samples, scale, playerScale, elapsedSeconds: (Date.now() - started) / 1000,
-    stages: stages.map((s) => ({ stageId: s.id, enemyBudget: Math.round(s.enemyBudget * scale), playerGold: Math.round(s.playerGold * playerScale), wins: results.filter((r) => r.stageId === s.id && r.win).length, samples: results.filter((r) => r.stageId === s.id).length })), results });
+  const report = () => ({ policy: 'Starter roster, automatic deployment, no player orders, no stratagems, no siege days. Measures this policy, not human skill.', samples, scale, playerScale, pacing: COMBAT_PACING.BATTLE, elapsedSeconds: (Date.now() - started) / 1000,
+    stages: stages.map((s) => {
+      const rows = results.filter((r) => r.stageId === s.id);
+      const times = rows.map((r) => r.ticks / SIM_TICK_RATE).sort((a, b) => a - b);
+      return { stageId: s.id, order: s.campaign.order, enemyBudget: Math.round(s.enemyBudget * scale), playerGold: Math.round(s.playerGold * playerScale), wins: rows.filter((r) => r.win).length, samples: rows.length,
+        minSeconds: times[0] ?? null, medianSeconds: times.length ? (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2 : null, maxSeconds: times.at(-1) ?? null };
+    }), results });
   let checkpoint = Promise.resolve();
   await Promise.all(Array.from({ length: Math.min(workers, jobs.length) }, () => new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: {} });

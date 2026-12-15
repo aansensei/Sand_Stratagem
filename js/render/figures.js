@@ -338,11 +338,12 @@ export function makeSprite(size, density, paint, { halo = true } = {}) {
 const portraits = new Map();
 
 // Small painted squad used as the unit portrait in the ledger.
-export function unitPortrait(type) {
-  if (!portraits.has(type)) {
+export function unitPortrait(type, faction = 'HAN') {
+  const key = `${faction}:${type}`;
+  if (!portraits.has(key)) {
     const size = 72;
-    const canvas = makeSprite(size, 2, (g) => squad(g, type, 'HAN', size * 0.5, size * 0.6, size * 0.82), { halo: false });
-    portraits.set(type, canvas.toDataURL('image/png'));
+    const canvas = makeSprite(size, 2, (g) => squad(g, type, faction, size * 0.5, size * 0.6, size * 0.82), { halo: false });
+    portraits.set(key, canvas.toDataURL('image/png'));
   }
-  return portraits.get(type);
+  return portraits.get(key);
 }

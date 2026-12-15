@@ -7,6 +7,7 @@ import {
   HAN_DEPLOY_MAX_COL,
   TERRAIN,
   UNIT_TYPES,
+  UNIT_STATS,
 } from '../js/core/constants.js';
 import { CAMPAIGN_STAGES } from '../js/data/campaign.js';
 import { buildScenario, createEngine } from '../js/sim/scenario.js';
@@ -31,19 +32,14 @@ test('Phase 2 grid and fortress scale: 24x14 table with outer wall, inner keep, 
   assert.ok(chuPlan.placements.length >= 25 && chuPlan.placements.length <= 45, `Skirmish squad count: ${chuPlan.placements.length}`);
 });
 
-test('Phase 2 army budgets: large armies in ordinary stages and ~60 in the two late finales', () => {
-  const ordinary = buildScenario('chencang', 'P2-ORD-1');
-  assert.ok(
-    ordinary.chuPlan.placements.length >= 24 && ordinary.chuPlan.placements.length <= 45,
-    `Ordinary battle Chu squads: ${ordinary.chuPlan.placements.length}`
-  );
-
-  for (const bossId of ['weishui_dam', 'gaixia']) {
-    const finale = buildScenario(bossId, `P2-BOSS-${bossId}`);
-    assert.ok(
-      finale.chuPlan.placements.length >= 55,
-      `Finale ${bossId} Chu squads expected >= 55, got ${finale.chuPlan.placements.length}`
-    );
+test('Phase 2 paid armies follow the measured campaign budgets rather than a fixed squad quota', () => {
+  for (const def of CAMPAIGN_STAGES) {
+    const { stage, chuPlan } = buildScenario(def.id, `P2-BUDGET-${def.id}`);
+    assert.ok(chuPlan.placements.length > 0);
+    const spent = chuPlan.placements.reduce((n, unit) => n + UNIT_STATS[unit.type].goldCost, 0);
+    assert.ok(spent <= stage.enemyBudget, `${def.id} deployed more than its paid budget`);
+    assert.equal(new Set(chuPlan.placements.map((unit) => `${unit.col},${unit.row}`)).size, chuPlan.placements.length);
+    assert.ok(chuPlan.spentGold <= stage.enemyBudget);
   }
 });
 

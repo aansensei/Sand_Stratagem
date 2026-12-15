@@ -28,7 +28,7 @@ function engine(id = 'RALLY', weatherForecast = []) {
   });
 }
 
-test('sixteen bilingual stratagems enforce five slots, valid targets and permanent consumption', () => {
+test('sixteen bilingual stratagems enforce five slots, valid targets and recharge without a resource', () => {
   assert.ok(Object.keys(STRATAGEMS).length >= 16);
   assert.throws(() => new StratagemManager(['RALLY']));
   assert.throws(() => new StratagemManager(Array(5).fill('RALLY')));
@@ -40,9 +40,12 @@ test('sixteen bilingual stratagems enforce five slots, valid targets and permane
       assert.equal(battle.stratagems.used[def.id], false);
     }
     assert.equal(battle.activateStratagem(def.id, { x: 2.5, y: 6.5 }), true, def.id);
-    battle.stratagems.update(10000, battle);
-    battle.momentum = 100;
     assert.equal(battle.activateStratagem(def.id, { x: 2.5, y: 6.5 }), false, def.id);
+    assert.equal(battle.stratagems.cooldowns[def.id], def.cooldown);
+    battle.stratagems.update(10000, battle);
+    battle.momentum = 0;
+    assert.equal(battle.activateStratagem(def.id, { x: 2.5, y: 6.5 }), true, def.id);
+    assert.equal(battle.stratagems.usedCount[def.id], 2);
     const outside = Object.keys(STRATAGEMS).find((other) => !loadout(def.id).includes(other));
     assert.equal(battle.activateStratagem(outside, { x: 2, y: 2 }), false);
   }

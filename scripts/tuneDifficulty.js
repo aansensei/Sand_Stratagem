@@ -10,25 +10,26 @@ try { states = JSON.parse(await readFile(checkpointPath, 'utf8')).states; }
 catch (error) {
   if (error.code !== 'ENOENT') throw error;
   let baseline = { results: [] };
-  try { baseline = JSON.parse(await readFile('handoff/difficulty-paid-reserves.json', 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  states = CAMPAIGN_STAGES.map((stage, index) => ({ stageId: stage.id, originalBudget: stage.enemyBudget, playerGold: stage.playerGold, targetWins: Math.round(16 - index * 8 / 23), attempts: [{ budget: stage.enemyBudget, results: baseline.results.filter((r) => r.stageId === stage.id) }] }));
+  try { baseline = JSON.parse(await readFile(arg('baseline', 'handoff/difficulty-v2-baseline.json'), 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const targetWins = (order) => order <= 6 ? Math.round(18 - (order - 1) * 3 / 5) : order <= 12 ? Math.round(15 - (order - 6) / 2) : Math.round(12 - (order - 12) / 4);
+  states = CAMPAIGN_STAGES.map((stage, index) => ({ stageId: stage.id, originalBudget: stage.enemyBudget, playerGold: stage.playerGold, targetWins: targetWins(index + 1), attempts: [{ budget: stage.enemyBudget, results: baseline.results.filter((r) => r.stageId === stage.id) }] }));
 }
 const wins = (attempt) => attempt.results.filter((r) => r.win).length;
 const projectedWins = (attempt) => wins(attempt) * 20 / attempt.results.length;
 for (const state of states) {
   if (!state.field) {
-    state.field = ['gaixia', 'weishui_dam'].includes(state.stageId) ? 'playerGold' : 'enemyBudget';
+    state.field = 'enemyBudget';
     state.playerProvisions = CAMPAIGN_STAGES.find((s) => s.id === state.stageId).playerProvisions;
     if (state.field === 'playerGold') state.attempts = [{ budget: state.playerGold, results: [] }];
   }
 }
 for (const state of states) for (const attempt of state.attempts) attempt.quota ??= attempt.results.length >= 20 ? 20 : 5;
-const best = (state) => state.attempts.filter((a) => a.results.length === 20).sort((a, b) => Math.abs(wins(a) - state.targetWins) - Math.abs(wins(b) - state.targetWins) || a.budget - b.budget)[0];
+const best = (state) => state.attempts.filter((a) => a.results.length === 20 && wins(a) >= 7).sort((a, b) => Math.abs(wins(a) - state.targetWins) - Math.abs(wins(b) - state.targetWins) || a.budget - b.budget)[0];
 const refresh = (state) => {
   const latest = state.attempts.at(-1);
   if (state.done || latest.results.length < latest.quota) return;
   const nearest = best(state);
-  if (nearest && (Math.abs(wins(nearest) - state.targetWins) <= 1 || state.attempts.length >= 10)) { state.done = true; return; }
+  if (nearest && (Math.abs(wins(nearest) - state.targetWins) <= 1 || state.attempts.length >= 14)) { state.done = true; return; }
   if (latest.quota < 20 && (Math.abs(projectedWins(latest) - state.targetWins) <= 3 || state.attempts.length >= 8)) { latest.quota = 20; return; }
   const direction = state.field === 'playerGold' ? -1 : 1;
   const hard = state.attempts.filter((a) => a.results.length >= a.quota && projectedWins(a) < state.targetWins).sort((a, b) => (a.budget - b.budget) * direction)[0];

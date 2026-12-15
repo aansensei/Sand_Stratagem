@@ -100,6 +100,13 @@ test('Phase 1 wall blocking: melee blows cannot cross a wall or shut gate', () =
   engine.resolveAttack(hg, { kind: 'UNIT', unit: cg, x: cg.x, y: cg.y, dist: 1.03 });
   assert.equal(cg.hp, cg.maxHp, 'Direct resolveAttack across shut gate must deal zero damage');
   assert.equal(blockedHits, 0);
+
+  // A squad can climb after the spatial buckets were built earlier in the same tick.
+  c1.x = 9.5; c1.y = 2.5; c1._isOnWall = false;
+  h1.x = 8.5; h1.y = 2.5; h1._isOnWall = false;
+  const hp = c1.hp;
+  engine.resolveAttack(h1, { kind: 'UNIT', unit: c1, x: c1.x, y: c1.y, dist: 1 });
+  assert.equal(c1.hp, hp, 'Stale spatial height must never allow a ground strike onto a parapet');
 });
 
 test('Phase 1 routed pathing: routed squads never enter rivers, walls, or shut gates', () => {

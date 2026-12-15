@@ -1,6 +1,6 @@
 # Sand Stratagem
 
-**Binh Tiên Sa Bàn Đồ.** A browser siege tactics game inspired by the Chu and Han Contention: weigh gold and provisions, build your army across thirteen unit types, deploy on a 24×14 war table with multi tier fortresses, issue tactical squad orders while paused or live, and choose five single use stratagems from a pool of sixteen.
+**Binh Tiên Sa Bàn Đồ.** A browser siege tactics game inspired by the Chu and Han Contention: weigh gold and provisions, build your army across thirteen unit types, deploy on a 24×14 war table with multi tier fortresses, issue tactical squad orders while paused or live, and choose five rechargeable stratagems from a pool of sixteen.
 
 Written in vanilla JavaScript with **no runtime dependencies and no build step**: Canvas 2D ink wash rendering, Web Audio synthesized battle sound, a fixed 30 Hz headless simulation engine, and a seeded defender AI.
 
@@ -9,10 +9,10 @@ Written in vanilla JavaScript with **no runtime dependencies and no build step**
 ## Highlights
 
 * **Story campaign (24 native 24×14 maps).** Five historical chapters from Baoxie to Gaixia. Battles 1 to 15 have no off board waves; 16 to 20 hold paid Chu reserves; 21 to 24 let both sides hold paid reserves. The Han player chooses the call time and western entry row. Holding the keep gate delays Chu waves, and burning their camps stops them.
-* **Custom Battle on the war table.** A generated map appears immediately, with a side panel or phone bottom sheet for seeds, terrain and ambush brushes, map presets, budgets, reserves, objectives, weather, time of day and commander temperament. Deployment uses the same table. Extended `SS2` share codes retain these options and still accept older codes.
+* **Custom Battle on the war table.** Choose a pictured map preset, difficulty and a paid army, then Fight. Advanced holds the seed, editor, budgets, weather, objectives, reserves, share code and an army editor. Five army themes and eight pictured formations can be placed in one click and edited squad by squad.
 * **Real siege equipment and combined arms.** Thirteen unit types (`INFANTRY`, `SPEARMEN`, `HEAVY_SHIELD`, `SHOCK_SWORDS`, `CAVALRY`, `HORSE_ARCHER`, `ARCHER`, `ENGINEER`, `GENERAL`, `SIEGE_RAM`, `SIEGE_TOWER`, `TREBUCHET`, `GREAT_CROSSBOW`) fighting across walls, stairs, moats, rubble, gates, and inner keeps.
 * **War plans and live command.** Five named, numbered columns each take up to three steps, with targets, stances and triggers. Save and reuse a plan, select by box or paint, issue fourteen commands while paused or live, and see orders and blocked route reasons on squads.
-* **Watch two commanders fight.** Both sides buy and deploy armies, plan breaches or sorties, scout, guard siege engines, commit paid reserves, signal ambushes and use five single use stratagems. Watched armies use canonical stats and their own squads' sight. Intentions, reasons, arrows and a stratagem log accompany pause, `0.5x` to `4x`, camera follow, faction knowledge, same seed, new seed and side swap controls.
+* **Watch two commanders fight.** Han and Chu each choose a pictured commander, an army, a formation and five rechargeable skills, or leave these choices to their commander. Both paid armies appear on the map before Watch. Thoughts, logs, camera and rematch options live in Advanced. Watched armies use canonical stats and their own squads' sight.
 * **Marked ambushes and a living board.** Six cover kinds have capacities and sight lines. Movement, shooting, scouts, flares and fire expose hidden squads; a timely signal adds a first strike and brief stagger. Bounded procedural details animate wind, water, smoke, birds and marching dust, with tracks, broken gear and fire scars. Low effects and reduced motion settings limit the drawing work.
 * **Deterministic 30 Hz core.** Simulation in `js/sim/` contains zero DOM or canvas calls and never touches `Math.random()`.
 * **Desktop, phone, keyboard, and gamepad.** Responsive layouts for desktop, phone portrait, and phone landscape with pinch zoom, interactive minimap, brushed ink visuals, adaptive audio, and live Vietnamese or English switching.
@@ -48,7 +48,7 @@ Tested on Node 24 covering determinism, height and wall collision invariants, 12
 | Signal selected column | Horn button | `H` or horn button |
 | Zoom and pan war table | Pinch and drag; explicit box selection mode | Wheel, `+` and `=`, `0` to fit; right drag pans |
 
-**Winning.** Every battle names one objective before deployment: take the command tent, kill the commander, burn the granaries, hold a point, escort the siege train or survive until relief. Its progress and the time left stay on screen. A battle lasts at most ten minutes.
+**Winning.** Every battle names one objective before deployment: take the command tent, kill the commander, burn the granaries, hold a point, escort the siege train or survive until relief. Its progress and the time left stay on screen. Battles 1 to 10 have a five minute limit; later and custom battles have an eight minute limit.
 
 ## Architecture
 
@@ -69,7 +69,7 @@ tests/           node --test suite (phase 1 to phase 7 and regression tests)
 
 ## Battle controls and planning
 
-Choose exactly five stratagems during logistics. Each is usable once per battle, with no recharge or momentum requirement. Their descriptions explain when they help and how a cast can be wasted. The original seven remain in the pool alongside Rally Banner, Breathing Space, Ammunition Train, Field Medics, Smoke Screen, Arrow Storm, Gate Saboteurs, Signal Flares and Shield Circle.
+Choose exactly five stratagems before battle. Each recharges without a second resource. A filling ring shows its cooldown, from 16 seconds for scouting to 42 seconds for the strongest effects. Each skill has a short bilingual explanation. The original seven remain in the pool alongside Rally Banner, Breathing Space, Ammunition Train, Field Medics, Smoke Screen, Arrow Storm, Gate Saboteurs, Signal Flares and Shield Circle.
 
 Left click or tap places and selects squads. Double click or double tap an existing squad returns it to the tray during deployment and selects all living Han squads of that type in battle. Right drag pans without navigating away. Pinch gestures zoom the game board. Context hints follow mouse, touch, keyboard and gamepad input.
 
@@ -85,4 +85,4 @@ This runs all twenty four battles through the real engine in worker threads usin
 
 `node scripts/measureWatch.js --workers=4` records 108 full commander battles, using 54 seeds and their north south mirrors, all three temperaments in both roles and three visible budget ratios. The report records wins, stratagem use, decision history and the longest idle interval. `--resume=true` continues either measurement from its output checkpoint. `scripts/tuneDifficulty.js` uses short budget probes followed by full twenty seed confirmation; it only proposes army budget changes.
 
-Mobile verification still needs iOS Safari, iOS Chrome and an installed home screen app in both orientations. Automated pointer tests cover rapid taps, right drag, pinch, box selection and painting; they do not emulate the iOS viewport or keyboard. Physical gamepad operation and 60 rendered frames per second on a mid range phone also need device checks. No browser or desktop interaction was used for the addendum work.
+`node scripts/checkInterface.js --browser=PATH_TO_HEADLESS_CHROMIUM` serves the real page and checks campaign onboarding, formation placement, custom fights, watch configuration and mobile map space at six desktop, portrait and landscape sizes. It launches an isolated browser without a desktop window or runtime dependencies. Optional `--screenshots=PATH` saves visual checks. Native iOS Safari, installed home screen apps, physical gamepad operation and 60 rendered frames per second on a mid range phone still require device checks.

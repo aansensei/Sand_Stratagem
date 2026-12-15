@@ -12,6 +12,7 @@ import { CampaignEngine } from './campaignEngine.js';
 import { buildWeatherForecast } from './weather.js';
 import { buildAmbushSpots, placeDefenderAmbushes } from './ambush.js';
 import { CommanderDuel } from '../ai/battleCommander.js';
+import { FORMATIONS, placeFormation } from '../data/armyPresets.js';
 
 // Campaign stages fight under the defender AI and field mechanics, other stages under the base rules.
 export function createEngine(options) {
@@ -33,6 +34,10 @@ export function buildScenario(stageId, seed) {
   const doctrine = selectDoctrineForStage(stage, rng.fork('doctrine'));
   const composed = composeEnemyArmy(stage.enemyBudget, doctrine, rng.fork('composer'));
   const deployed = deployEnemyArmy(stage, composed.roster, doctrine, rng.fork('deployer'));
+  if (stage.campaign) {
+    stage.enemyFormation = FORMATIONS[(stage.campaign.order - 1) % FORMATIONS.length];
+    deployed.placements = placeFormation(stage, deployed.placements, stage.enemyFormation, 'CHU');
+  }
   placeDefenderAmbushes(stage, deployed.placements);
 
   return {

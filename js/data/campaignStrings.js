@@ -80,7 +80,7 @@ export const CAMPAIGN_STRINGS = {
     "stage.chencang.subtitle": "Ám Độ Trần Thương",
     "stage.chencang.brief": "Đường sạn đạo đã cháy rụi, quân địch giữ chặt cổng đá duy nhất. Dùng Xung Xa phá cổng và tung Ám Độ Trần Thương kéo lính canh lệch hướng.",
     "stage.chencang.win": "Cổng Trần Thương thất thủ, quân Hán đặt chân lên đất Quan Trung.",
-    "stage.chencang.loss": "Xung Xa bị chặn trước cổng. Hãy dùng Nghi Binh hút hỏa lực khỏi đường tiến.",
+    "stage.chencang.loss": "Xung Xa bị chặn trước cổng. Hãy dùng Nghi Binh hút mưa tên khỏi đường tiến.",
     "stage.yongcheng.name": "3. Đồng Bằng Ung Thành",
     "stage.yongcheng.subtitle": "Kỵ Binh Hợp Kích",
     "stage.yongcheng.brief": "Hai cánh rừng ôm trọn bình nguyên trống trước Ung Thành. Giấu Thiết Kỵ Binh trong rừng rồi kích hoạt Phục Binh Tứ Phía đánh thẳng vào sườn địch.",

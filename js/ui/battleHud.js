@@ -197,11 +197,17 @@ export class BattleHud {
       const isTargeting = activeStratagem === def.id;
       const titleText = t(def.nameKey);
       let statusText = t('battle.stratagem_ready');
-      if (engine.stratagems.used?.[def.id]) statusText = t('battle.stratagem_used');
-      else if (cd > 0) statusText = `${t('battle.stratagem_used')} ${cd}s`;
+      if (cd > 0) statusText = t('simple.recharging', { n: cd });
       else if (cost > 0 && (engine.momentum || 0) < cost) statusText = t('battle.stratagem_need_mom', { cost });
       else if (cost > 0) statusText = `${t('battle.stratagem_ready')} (${cost})`;
-      const descText = t(def.descKey);
+      const descText = t(`short.${def.id}`);
+      if (node.prevTitle !== titleText || node.prevDesc !== descText) node.button.title = `${titleText}: ${descText}`;
+      if (node.prevTitle !== titleText || node.prevDesc !== descText || node.prevStatus !== statusText) node.button.setAttribute?.('aria-label', `${titleText}. ${descText}. ${statusText}`);
+      const recharge = Math.round(100 * (1 - (engine.stratagems.cooldowns?.[def.id] || 0) / def.cooldown));
+      if (node.prevRecharge !== recharge) {
+        node.button.style?.setProperty?.('--recharge', `${recharge}%`);
+        node.prevRecharge = recharge;
+      }
 
       if (node.prevDisabled !== disabled) {
         node.button.disabled = disabled;

@@ -7,7 +7,11 @@ export const HAN_DEPLOY_MAX_COL = 8; // Columns 0..8 for Han deployment
 
 export const SIM_TICK_RATE = 30;
 export const SIM_FIXED_DT = 1 / SIM_TICK_RATE;
-export const MAX_BATTLE_TICKS = 600 * SIM_TICK_RATE;
+export const MAX_BATTLE_TICKS = 480 * SIM_TICK_RATE;
+
+export function battleTimeLimit(stage) {
+  return !stage.customBattle && stage.campaign?.order >= 1 && stage.campaign.order <= 10 ? 300 * SIM_TICK_RATE : MAX_BATTLE_TICKS;
+}
 
 // The command tent is a strongpoint: hold the circle around it, unopposed, until the bar fills.
 export const CAPTURE = Object.freeze({ RADIUS: 1.8, SECONDS: 12 });
@@ -37,10 +41,10 @@ export const COMBAT_PACING = Object.freeze({
     MORALE_SHOCK_MULT: 1.0,
   },
   BATTLE: {
-    HP_MULT: 7.8,
-    DMG_MULT: 0.046,
-    RANGED_DMG_MULT: 0.062,
-    MORALE_SHOCK_MULT: 0.052,
+    HP_MULT: 1.25,
+    DMG_MULT: 0.32,
+    RANGED_DMG_MULT: 0.32,
+    MORALE_SHOCK_MULT: 0.12,
   },
 });
 
@@ -680,7 +684,7 @@ export const STRATAGEMS = Object.freeze({
     requiresTarget: true,
     momentumCost: 0,
     reuseMomentumCost: 55,
-    cooldown: 22,
+    cooldown: 42,
     color: '#c94c3e',
   },
   FIRE_ATTACK: {
@@ -693,7 +697,7 @@ export const STRATAGEMS = Object.freeze({
     requiresTarget: true,
     momentumCost: 40,
     reuseMomentumCost: 50,
-    cooldown: 22,
+    cooldown: 40,
     color: '#d96b27',
   },
   NIGHT_RAID: {
@@ -736,6 +740,7 @@ export const STRATAGEMS = Object.freeze({
   ...Object.fromEntries(['RALLY', 'REST', 'RESUPPLY', 'TRIAGE', 'SMOKE', 'VOLLEY', 'SABOTAGE', 'REVEAL', 'FORTIFY'].map((id) => [id, {
     id, nameKey: `stratagem.${id.toLowerCase()}.name`, shortKey: `stratagem.${id.toLowerCase()}.name`, descKey: `stratagem.${id.toLowerCase()}.desc`,
     duration: 8, radius: id === 'REVEAL' ? 5 : 2.8, requiresTarget: true, color: '#247a68',
+    cooldown: { RALLY: 20, REST: 18, RESUPPLY: 28, TRIAGE: 36, SMOKE: 22, VOLLEY: 32, SABOTAGE: 42, REVEAL: 16, FORTIFY: 26 }[id],
   }])),
 });
 

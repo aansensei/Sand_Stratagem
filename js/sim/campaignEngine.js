@@ -344,6 +344,15 @@ export class CampaignEngine extends BattleEngine {
     const seen = this._seenHan || this._activeHan.filter((e) => !e.concealed);
     const nearUnit = (e, radius) => Math.hypot(e.x - u.x, e.y - u.y) <= radius;
 
+    // Later commanders contest distant fords while early garrisons keep their simpler defense.
+    const point = this.objective.holdPoint;
+    if (this.stage.campaign.order >= 16 && point && point.x < this.wallCol - 4 && this.elapsed >= 10 && !UNIT_STATS[u.type].isRanged && !UNIT_STATS[u.type].isEngine && !u.isCommander) {
+      const threat = seen.find((enemy) => nearUnit(enemy, 1.8));
+      if (threat) return this._unitTarget(u, threat);
+      if (Math.hypot(u.x - point.x, u.y - point.y) > point.radius * .6) return this._moveOrder(u, point.x, point.y);
+      u.homeX = point.x; u.homeY = point.y; u.maxChase = 4.5;
+    }
+
     // Long Ju marches the vanguard into the riverbed during the opening seconds.
     if (
       this.aiProfile.commanderStyle === 'LONG_JU_VANGUARD_CROSSING' &&
@@ -903,6 +912,6 @@ export class CampaignEngine extends BattleEngine {
     const holding = (faction) => this.reserves.hasPending(faction) || this.units.some((u) => u.faction === faction && living(u) && !u.isSiegeTrain);
     if (!holding(FACTIONS.CHU)) this._finishBattle(FACTIONS.HAN, 'ROUT');
     else if (!holding(FACTIONS.HAN)) this._finishBattle(FACTIONS.CHU, 'DEFEAT');
-    else if (this.tick >= MAX_BATTLE_TICKS || this._isStalled()) this._finishBattle(FACTIONS.CHU, 'TIMEOUT');
+    else if (this.tick >= this.maxTicks || this._isStalled()) this._finishBattle(FACTIONS.CHU, 'TIMEOUT');
   }
 }
