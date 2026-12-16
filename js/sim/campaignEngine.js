@@ -456,9 +456,20 @@ export class CampaignEngine extends BattleEngine {
       if (!targetUnit || timedOut || hurtOrSwarmed) {
         const g = u._sortieGate || this.stage.gates[0];
         if (g) {
-          u._sortieState = 'RETREATING';
-          u._retreatTarget = { x: Math.min(GRID_COLS - 2, g.col + 1.3), y: g.row + 0.5 };
-          u.withdrawal = { kind: 'SORTIE_RETURN', x: u._retreatTarget.x, y: u._retreatTarget.y };
+          // Recall the entire sortie group together so raiders return as one unit
+          const groupMembers = u._sortieGroupId
+            ? this._activeChu.filter((m) => m.alive && !m.routed && m._sortieGroupId === u._sortieGroupId && m._sortieState === 'ATTACKING')
+            : [u];
+          for (let gi = 0; gi < groupMembers.length; gi++) {
+            const m = groupMembers[gi];
+            const offsetY = (gi - (groupMembers.length - 1) * 0.5) * 0.85;
+            m._sortieState = 'RETREATING';
+            m._retreatTarget = {
+              x: Math.min(GRID_COLS - 1.5, g.col + 1.4),
+              y: Math.max(0.8, Math.min(GRID_ROWS - 0.8, g.row + 0.5 + offsetY)),
+            };
+            m.withdrawal = { kind: 'SORTIE_RETURN', x: m._retreatTarget.x, y: m._retreatTarget.y };
+          }
           if (this.tick - this._sortieRetreatBannerTick >= 150) {
             this._sortieRetreatBannerTick = this.tick;
             this.emitEvent('banner', { key: 'banner.withdraw_sortie', faction: FACTIONS.CHU, kind: 'SORTIE_RETURN' });
@@ -563,7 +574,7 @@ export class CampaignEngine extends BattleEngine {
       }
     }
 
-    if (!best && (u.aiRole !== 'GARRISON_ARCHER' || this._keepFallbackTriggered) && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.35) {
+    if (!best && (u.aiRole !== 'GARRISON_ARCHER' || this._keepFallbackTriggered) && Math.hypot(u.homeX - u.x, u.homeY - u.y) > 0.55) {
       return this._moveOrder(u, u.homeX, u.homeY);
     }
     if (u.withdrawal?.kind === 'KEEP_FALLBACK' && Math.hypot(u.homeX - u.x, u.homeY - u.y) <= 0.85) {
@@ -621,7 +632,7 @@ export class CampaignEngine extends BattleEngine {
       if (meleeEscorts <= 1) this._exposedRanged.push(e);
     }
 
-    if (this._planTick === undefined || this.tick - this._planTick >= 90) {
+    if (this._planTick === undefined || this.tick - this._planTick >= 180) {
       this._planTick = this.tick;
       this.commandDecision = chooseDefenderPlan(style, {
         exposed: Math.min(3, this._exposedRanged.length),
@@ -736,10 +747,12 @@ export class CampaignEngine extends BattleEngine {
         });
         const gate = sortedGates[0];
         let isMountedSortie = false;
+        const sortieGroupId = (this._nextSortieGroupId = (this._nextSortieGroupId || 0) + 1);
         for (let i = 0; i < raidSize; i++) {
           const s = candidates[i];
           const tgt = this._exposedRanged[i % this._exposedRanged.length];
           s._sortieState = 'ATTACKING';
+          s._sortieGroupId = sortieGroupId;
           s._sortieTargetId = tgt.id;
           s._sortieGate = gate;
           s._sortieUntilTick = this.tick + 210;

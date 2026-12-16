@@ -1,5 +1,6 @@
 // Columns execute written plans on simulation ticks and share orders with human and AI commanders.
 import { FACTIONS, GRID_COLS, GRID_ROWS, UNIT_STATS } from '../core/constants.js';
+import { computeFormationSlots } from './formation.js';
 
 export const COLUMN_COLORS = ['#bb5038', '#247a68', '#416d9c', '#987432', '#815c9e'];
 export const STANCES = ['STEADY', 'CHARGE', 'CAUTIOUS', 'HOLD_FIRE', 'AMBUSH'];
@@ -87,25 +88,52 @@ export class CommandSystem {
   step() {
     for (const c of this.columns) {
       const step = c.steps[c.cursor]; if (!step) continue;
-      if (c.targetId && !this.engine.units.some((u) => u.id === c.targetId && active(u)) && c.cursor < c.steps.length - 1) { c.cursor++; c.started = false; c.completedTick = this.engine.tick; c.targetId = null; continue; }
+      if (c.targetId && !this.engine.units.some((u) => u.id === c.targetId && active(u)) && c.cursor < c.steps.length - 1) { c.cursor++; c.started = false; c.completedTick = this.engine.tick; c.targetId = null; c._slotCache = null; continue; }
       const units = this.members(c).filter((u) => !u.manualOverride);
       if (!units.length) continue;
       if (!c.started) {
         if (!this.trigger(c, step, units)) {
-          for (const u of units) { u.tacticalOrder = null; u.playerOrder = { kind: 'HOLD' }; u.orderLabel = 'WAIT'; u.orderReason = 'order.reason.trigger'; }
+          for (const u of units) { u.tacticalOrder = null; u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing }; u.orderLabel = 'WAIT'; u.orderReason = 'order.reason.trigger'; }
           continue;
         }
-        c.started = true; c.stepTick = this.engine.tick; c.lastSignal = c.signal;
+        c.started = true; c.stepTick = this.engine.tick; c.lastSignal = c.signal; c._slotCache = null;
       }
       const target = this.resolve(step.target, c.faction);
       if (!target) { for (const u of units) { u.orderLabel = 'WAIT'; u.orderReason = 'order.reason.not_visible'; } continue; }
       c.targetId = target.targetId || null;
-      for (const u of units) this.apply(u, { kind: step.target.kind === 'COLUMN' ? 'GUARD' : target.targetId ? 'FOCUS' : step.target.kind === 'WALL' ? 'CLIMB' : step.stance === 'AMBUSH' ? 'AMBUSH' : step.stance === 'CHARGE' ? 'CHARGE' : 'ATTACK_MOVE', ...target, target: step.target, stance: step.stance, source: 'PLAN' });
-      const arrived = units.every((u) => Math.hypot(u.x - target.x, u.y - target.y) <= 1.5);
+      const orderKind = step.target.kind === 'COLUMN' ? 'GUARD' : target.targetId ? 'FOCUS' : step.target.kind === 'WALL' ? 'CLIMB' : step.stance === 'AMBUSH' ? 'AMBUSH' : step.stance === 'CHARGE' ? 'CHARGE' : 'ATTACK_MOVE';
+
+      // Spread column members into deterministic formation slots instead of one shared point.
+      const useSlots = !target.targetId && step.target.kind !== 'WALL' && units.length > 1;
+      let slotMap = null;
+      if (useSlots) {
+        const slotKey = `${c.cursor}|${Math.round(target.x * 2)}|${Math.round(target.y * 2)}|${units.length}`;
+        if (!c._slotCache || c._slotCache.key !== slotKey) {
+          const slots = computeFormationSlots(units, target, {
+            isTilePassable: (col, row, type, faction) => this.engine.isTilePassable(col, row, type, faction),
+          });
+          c._slotCache = { key: slotKey, map: new Map(slots.map((s) => [s.unitId, s])) };
+        }
+        slotMap = c._slotCache.map;
+      }
+
+      for (const u of units) {
+        const slot = slotMap?.get(u.id);
+        const destX = slot ? slot.x : target.x;
+        const destY = slot ? slot.y : target.y;
+        const facing = slot ? slot.facing : null;
+        this.apply(u, { kind: orderKind, ...target, x: destX, y: destY, facing, target: step.target, stance: step.stance, source: 'PLAN' });
+      }
+      const arrived = units.every((u) => {
+        const slot = slotMap?.get(u.id);
+        const sx = slot ? slot.x : target.x;
+        const sy = slot ? slot.y : target.y;
+        return Math.hypot(u.x - sx, u.y - sy) <= 1.5;
+      });
       const gate = step.target.kind === 'GATE' && this.engine.stage.gates.find((g) => Math.hypot(g.col + .5 - target.x, g.row + .5 - target.y) < 1);
       const wall = step.target.kind === 'WALL' && this.engine.walls.get(`${Math.floor(target.x)},${Math.floor(target.y)}`);
       const done = gate ? gate.breached : wall ? units.every((u) => this.engine.isOnWall(u)) : target.targetId ? !this.engine.units.some((u) => u.id === target.targetId && active(u)) : arrived && this.engine.tick - c.stepTick >= 60;
-      if (done && c.cursor < c.steps.length - 1) { c.cursor++; c.started = false; c.completedTick = this.engine.tick; }
+      if (done && c.cursor < c.steps.length - 1) { c.cursor++; c.started = false; c.completedTick = this.engine.tick; c._slotCache = null; }
     }
   }
 
@@ -119,16 +147,16 @@ export class CommandSystem {
     u.manualOverride = order.source !== 'PLAN';
     u.orderLabel = order.kind; u.orderReason = null;
     u.holdFire = order.kind === 'HOLD_FIRE' || order.stance === 'HOLD_FIRE';
-    if (order.kind === 'RESUME') { u.manualOverride = false; u.tacticalOrder = null; u.playerOrder = null; return true; }
+    if (order.kind === 'RESUME') { u.manualOverride = false; u.tacticalOrder = null; u.playerOrder = null; u._orderGroupId = null; return true; }
     if (order.kind === 'RALLY') {
       const danger = e.units.some((other) => active(other) && other.faction !== u.faction && !other.concealed && Math.hypot(other.x - u.x, other.y - u.y) < 4.5);
       if (danger || u.hp < u.maxHp * .22) { u.orderReason = 'order.reason.rally'; return true; }
-      u.routed = false; u.wavering = false; u.morale = Math.max(u.morale, 38); u.tacticalOrder = null; u.withdrawal = null; u.playerOrder = { kind: 'HOLD' }; return true;
+      u.routed = false; u.wavering = false; u.morale = Math.max(u.morale, 38); u.tacticalOrder = null; u.withdrawal = null; u._orderGroupId = null; u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing }; return true;
     }
-    if (order.kind === 'HOLD_FIRE' || order.kind === 'HOLD') { u.tacticalOrder = null; u.playerOrder = { kind: 'HOLD' }; return true; }
+    if (order.kind === 'HOLD_FIRE' || order.kind === 'HOLD') { u.tacticalOrder = null; u._orderGroupId = null; u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing }; return true; }
     if (order.kind === 'FALL_BACK') { const dir = u.faction === FACTIONS.HAN ? -1 : 1; u.playerOrder = { kind: 'FALL_BACK', x: Math.max(.5, Math.min(GRID_COLS - .5, u.x + dir * 4.5)), y: u.y }; u.withdrawal = { ...u.playerOrder }; u.tacticalOrder = null; return true; }
     if (order.kind === 'FOCUS') { u.playerOrder = { kind: 'FOCUS', targetId: order.targetId }; u.tacticalOrder = null; return true; }
-    if (order.kind === 'MOVE') { u.playerOrder = { kind: 'MOVE', x: order.x, y: order.y }; u.tacticalOrder = null; return true; }
+    if (order.kind === 'MOVE') { u.playerOrder = { kind: 'MOVE', x: order.x, y: order.y, facing: Number.isFinite(order.facing) ? order.facing : null }; u.tacticalOrder = null; return true; }
     u.tacticalOrder = { ...order }; u.playerOrder = null; u.withdrawal = null;
     return true;
   }
@@ -136,7 +164,7 @@ export class CommandSystem {
   target(u) {
     const order = u.tacticalOrder; if (!order) return null;
     const e = this.engine;
-    let target = order.kind === 'GUARD' ? this.resolve(order.target, u.faction) : { x: order.x, y: order.y };
+    let target = order.kind === 'GUARD' ? (position(order) ? { x: order.x, y: order.y } : this.resolve(order.target, u.faction)) : { x: order.x, y: order.y };
     if (!target) { u.orderReason = 'order.reason.guard'; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 }; }
     if (order.kind.startsWith('FLANK') && !order.flankReached) {
       const y = order.kind === 'FLANK_LEFT' ? 1.5 : GRID_ROWS - 1.5;
@@ -144,8 +172,8 @@ export class CommandSystem {
       else target = { x: u.x, y };
     }
     const dist = Math.hypot(u.x - target.x, u.y - target.y);
-    const gate = e.stage.gates.find((g) => !g.breached && Math.hypot(g.col + .5 - target.x, g.row + .5 - target.y) < .8);
-    if (gate && order.kind !== 'GUARD') return { kind: 'GATE', gate, x: gate.col + .5, y: gate.row + .5, dist };
+    const gate = e.stage.gates.find((g) => !g.breached && Math.hypot(g.col + .5 - target.x, g.row + .5 - target.y) < 1.2);
+    if (gate && order.kind !== 'GUARD') return { kind: 'GATE', gate, x: gate.col + .5, y: gate.row + .5, dist: Math.hypot(u.x - (gate.col + .5), u.y - (gate.row + .5)) };
     if (order.target?.kind === 'ENGINE' && u.type === 'TREBUCHET') return { kind: 'GROUND', ...target, dist };
     if (order.kind === 'CLIMB' && !UNIT_STATS[u.type].isEngineer && (!UNIT_STATS[u.type].isFoot || !u.hasLadder && !e.ladders.some((l) => l.active && Math.hypot(l.col + .5 - target.x, l.row + .5 - target.y) < 2))) {
       u.orderReason = 'order.reason.ladder'; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 };
@@ -154,13 +182,14 @@ export class CommandSystem {
       const wall = e.walls.get(`${Math.floor(target.x)},${Math.floor(target.y)}`);
       if (wall) return { kind: 'WALL', wall, ...target, dist };
     }
-    if (dist < 1.2) {
-      if (order.kind === 'AMBUSH') { u.ambushWaiting = true; u.holdFire = true; u.playerOrder = { kind: 'HOLD' }; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 }; }
-      if (order.kind === 'GUARD') u.playerOrder = { kind: 'HOLD' };
-      if (['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(order.kind)) u.playerOrder = { kind: 'HOLD' };
+    if (dist < 0.55) {
+      if (Number.isFinite(order.facing)) u.facing = order.facing;
+      if (order.kind === 'AMBUSH') { u.ambushWaiting = true; u.holdFire = true; u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing }; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 }; }
+      if (order.kind === 'GUARD') u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing };
+      if (['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(order.kind)) u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing };
       return null;
     }
-      const enemyNear = e.units.some((other) => active(other) && !other.concealed && other.faction !== u.faction && (!e.watchMode || e.ambushSystem.canSee(u.faction, other)) && Math.hypot(other.x - u.x, other.y - u.y) <= e.getUnitEffectiveRange(u) + .8);
+    const enemyNear = e.units.some((other) => active(other) && !other.concealed && other.faction !== u.faction && (!e.watchMode || e.ambushSystem.canSee(u.faction, other)) && Math.hypot(other.x - u.x, other.y - u.y) <= e.getUnitEffectiveRange(u) + .8);
     if (enemyNear && !['CLIMB', 'GUARD'].includes(order.kind) && !u.holdFire) return null;
     return { kind: 'REPOSITION', x: target.x, y: target.y, dist };
   }

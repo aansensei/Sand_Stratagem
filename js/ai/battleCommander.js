@@ -1,11 +1,13 @@
 // Both watch commanders perceive through their own squads and issue the public player orders.
-import { FACTIONS, TERRAIN, UNIT_STATS, GRID_COLS, GRID_ROWS } from '../core/constants.js';
+import { FACTIONS, UNIT_STATS, UNIT_TYPES, GRID_COLS, GRID_ROWS } from '../core/constants.js';
 import { SeededRNG } from '../core/rng.js';
 
 const active = (u) => u.alive && !u.routed && !u.fled && !u.isSiegeTrain;
 const point = (x, y) => ({ kind: 'TILE', x, y });
 const step = (target, stance = 'STEADY', trigger = 'IMMEDIATE', seconds = 0) => ({ target, stance, trigger: { kind: trigger, seconds } });
 const center = (units) => units.length ? { x: units.reduce((n, u) => n + u.x, 0) / units.length, y: units.reduce((n, u) => n + u.y, 0) / units.length } : { x: 12, y: 7 };
+const quantize = (v) => Math.round(v * 0.5) * 2;
+const PLAN_LOCK_TICKS = 180;
 
 export class BattleCommander {
   constructor(engine, faction, { temper = 'BALANCED' } = {}) {
@@ -15,6 +17,9 @@ export class BattleCommander {
     this.flankRow = this.rng.next() < .5 ? 1.5 : GRID_ROWS - 1.5;
     this.signatures = new Map(); this.positions = new Map(); this.patrol = new Set(); this.history = [];
     this.lastActiveTick = 0; this.maxIdleTicks = 0; this.thought = { plan: 'SCOUT', reason: 'KNOW_TERRAIN' };
+    this.planLockedUntil = 0;
+    this.committedPlan = null;
+    this.sortieState = { active: false, returning: false, untilTick: 0, returnPoint: null };
   }
 
   observe() {
@@ -40,12 +45,23 @@ export class BattleCommander {
     return point(choices[0]?.x ?? .5, choices[0]?.y ?? .5);
   }
 
-  plan(id, steps) {
+  _stepSignature(steps) {
+    return JSON.stringify(steps.map((s) => ({
+      kind: s.target?.kind,
+      columnId: s.target?.columnId,
+      x: s.target?.x != null ? quantize(s.target.x) : null,
+      y: s.target?.y != null ? quantize(s.target.y) : null,
+      stance: s.stance,
+      trigger: s.trigger?.kind,
+    })));
+  }
+
+  plan(id, steps, force = false) {
     const col = this.engine.commandSystem.column(id, this.faction); if (!col) return;
-    const signature = JSON.stringify(steps);
-    if (this.signatures.get(id) === signature) return;
+    const signature = this._stepSignature(steps);
+    if (!force && this.signatures.get(id) === signature) return;
     this.signatures.set(id, signature);
-    Object.assign(col, { steps, cursor: 0, started: false, stepTick: this.engine.tick, completedTick: this.engine.tick });
+    Object.assign(col, { steps, cursor: 0, started: false, stepTick: this.engine.tick, completedTick: this.engine.tick, _slotCache: null });
     const ids = this.own.filter((u) => col.unitIds.includes(u.id) && !u.ambushWaiting && u.withdrawal?.kind !== 'FEIGNED_RETREAT').map((u) => u.id);
     if (ids.length) this.engine.issueOrder(ids, { kind: 'RESUME', faction: this.faction });
   }
@@ -58,75 +74,166 @@ export class BattleCommander {
 
   chooseGate() {
     const gates = this.engine.stage.gates.filter((g) => !g.breached);
-    if (!gates.length) return null;
+    if (!gates.length) { this.breachGate = null; return null; }
+    if (this.breachGate && !this.breachGate.breached && this.engine.tick < this.planLockedUntil) {
+      return this.breachGate;
+    }
     const front = center(this.own.filter((u) => !UNIT_STATS[u.type].isRanged));
-    const scored = gates.map((gate) => ({ gate, score: gate.hp / gate.maxHp * 3 + Math.hypot(front.x - gate.col - .5, front.y - gate.row - .5) * .25 + this.seen.filter((u) => Math.hypot(u.x - gate.col - .5, u.y - gate.row - .5) < 3).length }));
+    const scored = gates.map((gate) => ({
+      gate,
+      score: gate.hp / gate.maxHp * 3 + Math.hypot(front.x - gate.col - .5, front.y - gate.row - .5) * .25 + this.seen.filter((u) => Math.hypot(u.x - gate.col - .5, u.y - gate.row - .5) < 3).length,
+    }));
     scored.sort((a, b) => a.score - b.score || a.gate.col - b.gate.col || a.gate.row - b.gate.row);
     const previous = scored.find((s) => s.gate === this.breachGate);
-    if (!previous || previous.score > scored[0].score + 2) this.breachGate = scored[0].gate;
+    if (!previous || previous.score > scored[0].score + 2.5) this.breachGate = scored[0].gate;
     return this.breachGate;
   }
 
+  _pickFlankRow() {
+    // Steer cavalry around spearmen concentrations onto the lighter wing
+    const topSpears = this.seen.filter((u) => u.type === UNIT_TYPES.SPEARMEN && u.y < GRID_ROWS * 0.5).length;
+    const botSpears = this.seen.filter((u) => u.type === UNIT_TYPES.SPEARMEN && u.y >= GRID_ROWS * 0.5).length;
+    if (topSpears > botSpears + 1) return GRID_ROWS - 1.5;
+    if (botSpears > topSpears + 1) return 1.5;
+    return this.flankRow;
+  }
+
+  _archerSupportPoint(frontUnits, fallbackPt) {
+    const dir = this.faction === FACTIONS.HAN ? -1 : 1;
+    const anchor = frontUnits.length ? center(frontUnits) : fallbackPt;
+    const bx = Math.max(1.2, Math.min(GRID_COLS - 1.2, anchor.x + dir * 2.6));
+    return this.safePoint(bx, anchor.y, 'ARCHER');
+  }
+
   attack() {
-    const e = this.engine; const gate = this.chooseGate(); const objective = e.objective;
+    const e = this.engine;
+    const gate = this.chooseGate();
+    const objective = e.objective;
     let destination = point(e.stage.flagPos.col + .5, e.stage.flagPos.row + .5);
     if (objective.type === 'HOLD_POINT') destination = point(objective.holdPoint.col + .5, objective.holdPoint.row + .5);
     if (objective.type === 'ESCORT_TRAIN') destination = point(objective.targetPos.col + .5, objective.targetPos.row + .5);
     if (objective.type === 'BURN_GRANARIES') {
-      const granary = e.granaries.find((g) => !g.burned); if (granary) destination = point(granary.col + .5, granary.row + .5);
+      const granary = e.granaries.find((g) => !g.burned);
+      if (granary) destination = point(granary.col + .5, granary.row + .5);
     }
     const commander = this.seen.find((u) => u.isCommander);
     if (objective.type === 'KILL_COMMANDER' && commander) destination = { kind: 'COMMANDER', x: commander.x, y: commander.y };
+
+    const nextPlanKey = objective.type === 'SURVIVE_RELIEF'
+      ? 'HOLD'
+      : gate ? `BREACH_${gate.col}_${gate.row}` : 'STORM';
+
+    // Commit to a chosen plan for at least PLAN_LOCK_TICKS so columns do not flip back and forth
+    if (this.committedPlan && this.committedPlan !== nextPlanKey && e.tick < this.planLockedUntil) {
+      if (this.committedPlan.startsWith('BREACH_') && gate) {
+        return;
+      }
+      if (this.committedPlan === 'STORM' && !gate) {
+        return;
+      }
+    }
+    if (this.committedPlan !== nextPlanKey) {
+      this.committedPlan = nextPlanKey;
+      this.planLockedUntil = e.tick + PLAN_LOCK_TICKS;
+      this.flankRow = this._pickFlankRow();
+    }
+
+    const frontUnits = this.own.filter((u) => !UNIT_STATS[u.type].isRanged && !UNIT_STATS[u.type].isMounted && !UNIT_STATS[u.type].isEngine);
     if (objective.type === 'SURVIVE_RELIEF') {
       this.think('HOLD', 'WAIT_RELIEF');
       const home = this.safePoint(5.5, 7.5);
-      this.plan(1, [step(home, 'CAUTIOUS')]); this.plan(3, [step({ kind: 'COLUMN', columnId: 1 })]);
-      this.plan(4, [step(this.safePoint(2.5, 7.5), 'CAUTIOUS')]); this.plan(5, [step(home, 'STEADY')]); return;
+      this.plan(1, [step(home, 'CAUTIOUS')]);
+      this.plan(3, [step(this._archerSupportPoint(frontUnits, home), 'CAUTIOUS')]);
+      this.plan(4, [step(this.safePoint(2.5, 7.5), 'CAUTIOUS')]);
+      this.plan(5, [step(home, 'STEADY')]);
+      return;
     }
+
     if (gate) {
       const target = { kind: 'GATE', x: gate.col + .5, y: gate.row + .5 };
-      const front = this.safePoint(gate.col - 1.5, gate.row + .5);
-      this.think(e.elapsed < 12 ? 'SCOUT' : 'BREACH', e.elapsed < 12 ? 'KNOW_TERRAIN' : 'WEAK_GATE');
+      const front = this.safePoint(gate.col - 1.8, gate.row + .5);
+      this.think(e.elapsed < 10 ? 'SCOUT' : 'BREACH', e.elapsed < 10 ? 'KNOW_TERRAIN' : 'WEAK_GATE');
+      // Melee line leads and escorts engines toward the focused gate
       this.plan(1, [step(front, this.temper === 'CAUTIOUS' ? 'CAUTIOUS' : 'STEADY'), step(target, this.temper === 'AGGRESSIVE' ? 'CHARGE' : 'STEADY'), step(destination)]);
       this.plan(4, [step(target), step(destination)]);
-      const probe = this.safePoint(gate.col - 2.5, this.flankRow, 'CAVALRY');
-      const fallback = this.safePoint(Math.max(3.5, gate.col - 5), gate.row + .5, 'CAVALRY');
-      this.plan(2, this.temper === 'CAUTIOUS' ? [step(probe, 'CAUTIOUS'), step(fallback, 'STEADY', 'DELAY', 6), step(destination)] : [step(probe), step(target, 'CHARGE'), step(destination)]);
+      // Archers stay behind the melee front line at firing range
+      const archerPt = this.safePoint(Math.max(1.5, gate.col - 4.2), gate.row + .5, 'ARCHER');
+      this.plan(3, [step(archerPt, 'STEADY'), step(this.safePoint(destination.x - 3.5, destination.y, 'ARCHER'), 'STEADY')]);
+      // Cavalry swings wide along the flank row away from spearmen
+      const probe = this.safePoint(Math.max(2.5, gate.col - 2.5), this.flankRow, 'CAVALRY');
+      this.plan(2, [step(probe, 'STEADY'), step(target, 'CHARGE'), step(destination)]);
     } else {
       this.think('STORM', objective.type === 'KILL_COMMANDER' ? 'FIND_COMMANDER' : 'TAKE_OBJECTIVE');
       this.plan(1, [step(destination, this.temper === 'AGGRESSIVE' ? 'CHARGE' : 'STEADY')]);
-      this.plan(2, [step(this.safePoint(destination.x - 2, this.flankRow, 'CAVALRY')), step(destination, 'CHARGE')]);
+      this.plan(2, [step(this.safePoint(Math.max(2, destination.x - 2.5), this.flankRow, 'CAVALRY')), step(destination, 'CHARGE')]);
+      this.plan(3, [step(this._archerSupportPoint(frontUnits, destination), 'STEADY')]);
       this.plan(4, [step(destination)]);
     }
-    const engines = this.own.some((u) => UNIT_STATS[u.type].isEngine);
-    this.plan(3, [step({ kind: 'COLUMN', columnId: engines ? 4 : 1 })]);
     this.plan(5, [step(gate ? { kind: 'GATE', x: gate.col + .5, y: gate.row + .5 } : destination, this.temper === 'AGGRESSIVE' ? 'CHARGE' : 'STEADY')]);
   }
 
   defend() {
-    const e = this.engine; const gates = e.stage.gates; const homeGate = gates.filter((g) => !g.breached).sort((a, b) => a.col - b.col || a.row - b.row)[0];
+    const e = this.engine;
+    const gates = e.stage.gates;
+    const homeGate = gates.filter((g) => !g.breached).sort((a, b) => a.col - b.col || a.row - b.row)[0];
     const flag = point(e.stage.flagPos.col + .5, e.stage.flagPos.row + .5);
+    const holdPt = this.safePoint(homeGate ? homeGate.col + 1.5 : flag.x - 2, homeGate ? homeGate.row + .5 : flag.y);
     const flagThreat = this.seen.filter((u) => Math.hypot(u.x - flag.x, u.y - flag.y) < 4);
     const unguarded = this.seen.filter((u) => UNIT_STATS[u.type].isRanged && this.seen.filter((other) => !UNIT_STATS[other.type].isRanged && Math.hypot(u.x - other.x, u.y - other.y) < 3).length < 2);
-    if (flagThreat.length || gates.length && gates.every((g) => g.breached)) {
+
+    // Handle active sortie group returning together
+    if (this.sortieState.active) {
+      const raiders = this.own.filter((u) => u.columnId === 2);
+      const hpRatio = raiders.length ? raiders.reduce((n, u) => n + u.hp / u.maxHp, 0) / raiders.length : 0;
+      if (!this.sortieState.returning && (e.tick >= this.sortieState.untilTick || hpRatio < 0.65 || !unguarded.length)) {
+        this.sortieState.returning = true;
+        this.think('HOLD', 'SORTIE_RETURN');
+        this.plan(2, [step(this.sortieState.returnPoint || holdPt, 'STEADY')], true);
+      } else if (this.sortieState.returning) {
+        const rp = this.sortieState.returnPoint || holdPt;
+        const returned = !raiders.length || raiders.every((u) => Math.hypot(u.x - rp.x, u.y - rp.y) <= 2.2);
+        if (returned || e.tick >= this.sortieState.untilTick + 180) {
+          this.sortieState.active = false;
+          this.sortieState.returning = false;
+          this.planLockedUntil = e.tick + PLAN_LOCK_TICKS;
+        }
+      }
+    }
+
+    let nextPlan = 'HOLD';
+    if (flagThreat.length || (gates.length && gates.every((g) => g.breached))) nextPlan = 'FALLBACK';
+    else if (!this.sortieState.active && unguarded.length && (this.temper !== 'CAUTIOUS' || this.seen.length < this.own.length * .7)) nextPlan = 'SALLY';
+
+    // Keep current defensive plan for at least PLAN_LOCK_TICKS unless flag is directly threatened
+    if (this.committedPlan && this.committedPlan !== nextPlan && nextPlan !== 'FALLBACK' && e.tick < this.planLockedUntil) {
+      return;
+    }
+    this.committedPlan = nextPlan;
+    this.planLockedUntil = e.tick + PLAN_LOCK_TICKS;
+
+    const archerPost = this.safePoint(Math.min(GRID_COLS - 1.2, holdPt.x + 2.2), holdPt.y, 'ARCHER');
+    if (nextPlan === 'FALLBACK') {
       this.think('FALLBACK', 'KEEP_THREAT');
-      this.plan(1, [step(flag, 'STEADY')]); this.plan(2, [step(flag, 'CHARGE')]); this.plan(3, [step({ kind: 'COLUMN', columnId: 1 })]);
-    } else if (unguarded.length && (this.temper !== 'CAUTIOUS' || this.seen.length < this.own.length * .7)) {
+      this.plan(1, [step(flag, 'STEADY')]);
+      this.plan(2, [step(flag, 'CHARGE')]);
+      this.plan(3, [step(this.safePoint(Math.min(GRID_COLS - 1.2, flag.x + 1.5), flag.y, 'ARCHER'), 'STEADY')]);
+    } else if (nextPlan === 'SALLY') {
       const victim = unguarded.slice().sort((a, b) => Number(Boolean(UNIT_STATS[b.type].isArtillery)) - Number(Boolean(UNIT_STATS[a.type].isArtillery)))[0];
       const target = UNIT_STATS[victim.type].isEngine ? { kind: 'ENGINE', x: victim.x, y: victim.y } : point(victim.x, victim.y);
+      const flankY = this._pickFlankRow();
       this.think(this.temper === 'AGGRESSIVE' ? 'SALLY' : 'FLANK', 'ENGINES_EXPOSED');
-      this.plan(2, [step(this.safePoint(victim.x + 2, this.flankRow, 'CAVALRY')), step(target, 'CHARGE')]);
-      this.plan(1, [step(this.safePoint(homeGate ? homeGate.col + 1.5 : flag.x - 2, homeGate ? homeGate.row + .5 : flag.y))]);
-      this.plan(3, [step({ kind: 'COLUMN', columnId: 1 })]);
+      this.sortieState = { active: true, returning: false, untilTick: e.tick + 210, returnPoint: this.safePoint(holdPt.x + 1, flankY, 'CAVALRY') };
+      this.plan(2, [step(this.safePoint(Math.min(GRID_COLS - 1.5, victim.x + 2), flankY, 'CAVALRY')), step(target, 'CHARGE')]);
+      this.plan(1, [step(holdPt, 'STEADY')]);
+      this.plan(3, [step(archerPost, 'STEADY')]);
     } else {
       this.think('HOLD', this.seen.length ? 'FRONT_PRESSURE' : 'KNOW_TERRAIN');
-      const hold = this.safePoint(homeGate ? homeGate.col + 1.5 : flag.x - 2, homeGate ? homeGate.row + .5 : flag.y);
-      this.plan(1, [step(hold, 'STEADY')]);
-      this.plan(2, [step(this.safePoint(hold.x + 1, this.flankRow, 'CAVALRY'), 'CAUTIOUS')]);
-      this.plan(3, [step({ kind: 'COLUMN', columnId: 1 })]);
+      this.plan(1, [step(holdPt, 'STEADY')]);
+      if (!this.sortieState.active) this.plan(2, [step(this.safePoint(holdPt.x + 1, this.flankRow, 'CAVALRY'), 'CAUTIOUS')]);
+      this.plan(3, [step(archerPost, 'STEADY')]);
     }
     this.plan(4, [step(this.safePoint(flag.x - 1.5, flag.y), 'CAUTIOUS')]);
-    this.plan(5, [step(this.safePoint(homeGate ? homeGate.col + 1.5 : flag.x, homeGate ? homeGate.row + .5 : flag.y), 'STEADY')]);
+    this.plan(5, [step(holdPt, 'STEADY')]);
   }
 
   reserves() {

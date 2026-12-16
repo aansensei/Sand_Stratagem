@@ -65,7 +65,8 @@ import { installViewportGuards } from './ui/viewport.js';
 import { reservePolicy, reserveEntry } from './sim/reserves.js';
 import { createWarPlan, columnForType, validateWarPlan } from './sim/commands.js';
 import { CommandPanel } from './ui/commandPanel.js';
-import { drawCommandPlans, drawColumnBadges } from './render/commands.js';
+import { drawCommandPlans, drawColumnBadges, drawFormationGhosts, drawSelectedOrderLines } from './render/commands.js';
+import { computeDragFormation, computeFormationSlots } from './sim/formation.js';
 import { LivingBoard } from './render/livingBoard.js';
 import { visibleFromSpot, AMBUSH_KINDS } from './sim/ambush.js';
 import { CUSTOM_PRESETS, CUSTOM_WEATHER, CUSTOM_TIMES, CUSTOM_OBJECTIVES, COMMAND_TEMPER } from './data/customOptions.js';
@@ -148,6 +149,9 @@ export class WarTableApp {
     this.battleSpeed = 1;
     this.activeStratagem = null;
     this.selectedBattleIds = new Set();
+    this.battleOrderMode = null;
+    this.orderGhostSlots = null;
+    this.orderDragLine = null;
     this.replayMode = false;
     this.watchMode = false;
     this.watchSetup = false;
@@ -194,6 +198,9 @@ export class WarTableApp {
 
     this.board = new BoardView(this.boardStage, $('war-canvas'), {
       onTap: (cell) => this._tapCell(cell),
+      isOrderDragMode: (e, secondary) => this.screen === 'war' && this.state === GAME_STATES.BATTLE && !this.watchMode && !this.replayMode && this.selectedBattleIds.size > 0 && (this.battleOrderMode === 'MOVE' || this.battleOrderMode === 'ATTACK_MOVE' || this.pendingCommand === 'MOVE' || this.pendingCommand === 'ATTACK_MOVE' || (secondary && this.board.zoom <= 1.02)),
+      onOrderDragPreview: (a, b) => this._updateOrderDragPreview(a, b),
+      onOrderDragCommit: (a, b, moved) => this._commitOrderDrag(a, b, moved),
       isBoxMode: (e) => this.screen === 'war' && ((this.state === GAME_STATES.BATTLE && !this.watchMode && (e.pointerType === 'mouse' || this.commandSelection === 'box')) || (this.state === GAME_STATES.DEPLOYMENT && this.commandSelection === 'box')),
       isPaintMode: () => this.screen === 'custom' ? this.customCfg.source === 'EDITOR' : this.state === GAME_STATES.DEPLOYMENT && this.commandSelection === 'paint',
       onBoxPreview: (a, b) => { this.selectionBox = a && b ? { a, b } : null; },
@@ -297,7 +304,7 @@ export class WarTableApp {
   }
 
   goBack() {
-    if (this.simpleSetup?.guide.open) { this.simpleSetup.guide.dispatchEvent(new Event('cancel', { cancelable: true })); return; }
+    if (this.simpleSetup?.guide?.open) { this.simpleSetup.guide.dispatchEvent(new Event('cancel', { cancelable: true })); return; }
     const opened = document.querySelector('.screen.active details[open]');
     if (opened && !document.querySelector('dialog[open]')) { opened.open = false; return; }
     if (this.confirmDialog.open) return this._answerConfirm(false);
@@ -663,6 +670,16 @@ export class WarTableApp {
     }
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (this.battleOrderMode || this.pendingCommand || this.activeStratagem) {
+        this.battleOrderMode = null;
+        this.pendingCommand = null;
+        this.activeStratagem = null;
+        this.orderGhostSlots = null;
+        this.orderDragLine = null;
+        this._hideBanner();
+        this._updateBattleUI();
+        return undefined;
+      }
       this.goBack();
       return undefined;
     }
@@ -682,7 +699,13 @@ export class WarTableApp {
     const inWar = this.screen === 'war' && !document.querySelector('dialog[open]');
 
     if (inWar) {
-      if (/^[1-5]$/.test(key)) { e.preventDefault(); return this._selectColumn(Number(key)); }
+      if (this.state === GAME_STATES.BATTLE && !this.watchMode) {
+        if (key === 'Tab') { e.preventDefault(); return this._cycleBattleType(); }
+        if (key === '1') { e.preventDefault(); return this._onBottomOrderClick('MOVE'); }
+        if (key === '2') { e.preventDefault(); return this._onBottomOrderClick('ATTACK_MOVE'); }
+        if (key === '3') { e.preventDefault(); return this._onBottomOrderClick('HOLD'); }
+        if (key === '4') { e.preventDefault(); return this._onBottomOrderClick('FALL_BACK'); }
+      } else if (/^[1-5]$/.test(key)) { e.preventDefault(); return this._selectColumn(Number(key)); }
       if (key === 'h' && this.state === GAME_STATES.BATTLE) return this._signalColumn();
       if (key === '+' || key === '=') return this.board.zoomBy(1.25);
       if (key === '-') return this.board.zoomBy(1 / 1.25);
@@ -917,6 +940,105 @@ export class WarTableApp {
 
   _secondaryCell(cell) {
     if (cell) this._peekAt(cell);
+  }
+
+  _selectBattleType(type) {
+    if (!this.engine || this.watchMode || this.state !== GAME_STATES.BATTLE) return;
+    const livingHan = this.engine.units.filter((u) => u.faction === FACTIONS.HAN && u.alive && !u.fled);
+    if (type === 'ALL') {
+      const allSel = livingHan.length > 0 && livingHan.every((u) => this.selectedBattleIds.has(u.id));
+      this.selectedBattleIds = allSel ? new Set() : new Set(livingHan.map((u) => u.id));
+    } else {
+      const ofType = livingHan.filter((u) => u.type === type);
+      const exactSel = ofType.length > 0 && ofType.every((u) => this.selectedBattleIds.has(u.id)) && this.selectedBattleIds.size === ofType.length;
+      this.selectedBattleIds = exactSel ? new Set() : new Set(ofType.map((u) => u.id));
+    }
+    soundEngine.playTokenPlace();
+    this._updateBattleUI();
+  }
+
+  _cycleBattleType() {
+    if (!this.engine || this.watchMode) return;
+    const livingHan = this.engine.units.filter((u) => u.faction === FACTIONS.HAN && u.alive && !u.fled);
+    const present = UNIT_ORDER.filter((tp) => livingHan.some((u) => u.type === tp));
+    const ring = ['ALL', ...present];
+    if (!ring.length) return;
+    this._typeCycleIdx = ((this._typeCycleIdx ?? -1) + 1) % ring.length;
+    this._selectBattleType(ring[this._typeCycleIdx]);
+  }
+
+  _onBottomOrderClick(kind) {
+    if (!this.engine || this.engine.finished || this.replayMode || this.watchMode) return;
+    if (this.selectedBattleIds.size === 0) {
+      const livingHan = this.engine.units.filter((u) => u.faction === FACTIONS.HAN && u.alive && !u.fled);
+      this.selectedBattleIds = new Set(livingHan.map((u) => u.id));
+    }
+    if (this.selectedBattleIds.size === 0) return;
+    if (kind === 'HOLD' || kind === 'FALL_BACK') {
+      this.battleOrderMode = null;
+      this.pendingCommand = null;
+      this.activeStratagem = null;
+      this.orderGhostSlots = null;
+      this.orderDragLine = null;
+      this._hideBanner();
+      this._issueSelectedOrder({ kind });
+      return;
+    }
+    this.battleOrderMode = this.battleOrderMode === kind ? null : kind;
+    this.pendingCommand = null;
+    this.activeStratagem = null;
+    this.orderGhostSlots = null;
+    this.orderDragLine = null;
+    if (this.battleOrderMode) this._showBanner('command.pick_target');
+    else this._hideBanner();
+    this._updateBattleUI();
+  }
+
+  _updateOrderDragPreview(a, b) {
+    if (!a || !b || !this.engine || this.selectedBattleIds.size === 0) {
+      this.orderGhostSlots = null;
+      this.orderDragLine = null;
+      return;
+    }
+    const units = this.engine.units.filter((u) => this.selectedBattleIds.has(u.id) && u.alive && !u.fled && !u.routed);
+    if (!units.length) {
+      this.orderGhostSlots = null;
+      this.orderDragLine = null;
+      return;
+    }
+    const drag = computeDragFormation(a, b, units);
+    this.orderGhostSlots = computeFormationSlots(this.engine.stage, units, drag.center.x, drag.center.y, drag.facing, drag.width);
+    this.orderDragLine = drag.moved ? { a, b } : null;
+  }
+
+  _commitOrderDrag(a, b, moved) {
+    this.orderGhostSlots = null;
+    this.orderDragLine = null;
+    if (!a || !b || !this.engine || this.selectedBattleIds.size === 0) return;
+    const units = this.engine.units.filter((u) => this.selectedBattleIds.has(u.id) && u.alive && !u.fled && !u.routed);
+    if (!units.length) return;
+    const kind = this.battleOrderMode || this.pendingCommand || 'MOVE';
+    if (moved) {
+      const drag = computeDragFormation(a, b, units);
+      this._issueSelectedOrder({ kind, x: drag.center.x, y: drag.center.y, facing: drag.facing, width: drag.width });
+    } else {
+      let clickedChu = null;
+      let bestDist = 0.85;
+      for (const u of this.engine.units) {
+        if (!u.alive || u.routed || u.concealed || u.faction !== FACTIONS.CHU) continue;
+        const d = Math.hypot(u.x - a.x, u.y - a.y);
+        if (d < bestDist) { bestDist = d; clickedChu = u; }
+      }
+      if (clickedChu && (kind === 'ATTACK_MOVE' || !this.battleOrderMode)) {
+        this._issueSelectedOrder({ kind: 'FOCUS', targetId: clickedChu.id });
+      } else {
+        this._issueSelectedOrder({ kind, x: a.x, y: a.y });
+      }
+    }
+    this.battleOrderMode = null;
+    this.pendingCommand = null;
+    this._hideBanner();
+    this._updateBattleUI();
   }
 
   _doubleTapCell(cell) {
@@ -1541,7 +1663,8 @@ export class WarTableApp {
     this._prepareLoadout();
     if (this.customCfg.hanSkills) this.selectedStratagems = new Set(this.customCfg.hanSkills);
 
-    this.recruited = draftArmy(this.stage.playerGold, this.stage.playerProvisions, this.unlocks.units, this.customCfg.armyPreset || 'BALANCED');
+    const customTotal = this.customCfg.hanCounts ? Object.values(this.customCfg.hanCounts).reduce((s, n) => s + (n || 0), 0) : 0;
+    this.recruited = customTotal > 0 ? { ...this._emptyCounts(), ...this.customCfg.hanCounts } : draftArmy(this.stage.playerGold, this.stage.playerProvisions, this.unlocks.units, this.customCfg.armyPreset || 'BALANCED');
     for (let i = 0; i < reservePolicy(this.stage).han; i++) this._buyReserve();
     if (this.hanReserveRosters.length < reservePolicy(this.stage).han || this._getTotalRecruited() <= this.hanReserveRosters.length * 3) {
       this.show('custom'); $('custom-share-status').textContent = t('custom.reserve_budget'); return;
@@ -1560,7 +1683,7 @@ export class WarTableApp {
     if (swap) {
       const attacker = this.customCfg.attackerTemper || 'BALANCED'; this.customCfg.attackerTemper = this.customCfg.enemyTemper || 'BALANCED'; this.customCfg.enemyTemper = attacker;
       const budget = this.customCfg.playerGold; this.customCfg.playerGold = this.customCfg.enemyBudget; this.customCfg.enemyBudget = budget;
-      for (const field of ['Army', 'Formation', 'Skills']) {
+      for (const field of ['Army', 'Formation', 'Skills', 'Counts']) {
         const value = this.customCfg[`han${field}`]; this.customCfg[`han${field}`] = this.customCfg[`chu${field}`]; this.customCfg[`chu${field}`] = value;
       }
     }
@@ -1727,7 +1850,6 @@ export class WarTableApp {
     }
     }
     this._syncLoadout();
-    if (this.simpleSetup) this.simpleSetup.logisticsArmy.select.value = this.armyPreset || 'AUTO';
   }
 
   _syncLoadout() {
@@ -1750,10 +1872,15 @@ export class WarTableApp {
 
   _setState(nextState) {
     this.state = nextState;
+    document.querySelector('.war-screen')?.setAttribute('data-phase', nextState);
     this.simpleSetup?.resetWar();
     this.selectedUnitId = null;
     this.dragging = null;
     this.linePreviewCells = [];
+    this.battleOrderMode = null;
+    this.orderGhostSlots = null;
+    this.orderDragLine = null;
+    this.board.needsLayout = true;
 
     $('panel-logistics').classList.toggle('hidden', nextState !== GAME_STATES.LOGISTICS);
     $('panel-logistics').classList.remove('more-open');
@@ -1770,6 +1897,7 @@ export class WarTableApp {
     if (nextState === GAME_STATES.LOGISTICS) this._updateLogisticsUI();
     if (nextState === GAME_STATES.DEPLOYMENT) this._updateDeploymentUI();
     if (nextState === GAME_STATES.BATTLE) this._updateBattleUI();
+    this.simpleSetup?.syncBattleBar();
     this._updateInspector();
   }
 
@@ -1879,6 +2007,7 @@ export class WarTableApp {
     this._syncLoadout();
     $('btn-to-deploy').disabled = totalUnits === 0 || this.selectedStratagems?.size !== 5;
     $('need-unit-note').classList.toggle('hidden', totalUnits > 0);
+    this.simpleSetup?.syncWarLogistics();
   }
 
   // Deployment
@@ -2417,6 +2546,7 @@ export class WarTableApp {
       $('btn-dam').textContent = t(this.engine.sluice.released ? 'battle.sluice_done' : 'battle.sluice_btn');
     }
     this._syncObjectiveBar();
+    this.simpleSetup?.syncBattleBar();
   }
 
   _syncObjectiveBar() {
@@ -2642,7 +2772,7 @@ export class WarTableApp {
       }
       this.board.frame(this.time, this.fx.getShakeOffset(), (g, proj, density) => this._paintBoard(g, proj, density));
       const minimap = $('battle-minimap');
-      const showMap = Boolean(this.stage && (this.state === GAME_STATES.BATTLE || this.board.zoom > 1.05));
+      const showMap = Boolean(this.stage && this.board.zoom > 1.05);
       minimap.classList.toggle('hidden', !showMap);
       if (showMap) {
         const units = this.state === GAME_STATES.BATTLE && this.engine ? this.engine.units.filter((u) => this._watchUnitVisible(u)) : this.hanDeployments;
@@ -2734,6 +2864,10 @@ export class WarTableApp {
         density,
         selectedIds: this.selectedBattleIds,
       });
+      if (!this.watchMode) {
+        drawSelectedOrderLines(g, proj, visibleUnits, this.selectedBattleIds);
+        if (this.orderGhostSlots) drawFormationGhosts(g, proj, this.orderGhostSlots, this.orderDragLine);
+      }
     } else {
       const enemies = this.chuPlan.placements.map((p, i) => ({
         ...p,

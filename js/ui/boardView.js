@@ -214,6 +214,7 @@ export class BoardView {
       if (this.pointers.size === 2) {
         this.lastTap = null;
         this.handlers.onBoxPreview?.(null, null);
+        this.handlers.onOrderDragPreview?.(null, null);
         const [a, b] = [...this.pointers.values()];
         this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.zoom };
         this.suppress = true;
@@ -223,11 +224,16 @@ export class BoardView {
         const cell = this._cell(at);
         const secondary = e.button === 2;
         if (secondary) this.lastTap = null;
-        const boxSelect = !secondary && Boolean(cell && this.handlers.isBoxMode?.(e));
-        const paintSelect = !secondary && Boolean(cell && this.handlers.isPaintMode?.(e));
-        const linePaint = !secondary && !boxSelect && !paintSelect && Boolean(cell && this.handlers.isLineMode?.(e));
-        const grabbed = !secondary && !boxSelect && !paintSelect && !linePaint && Boolean(cell && this.handlers.onGrab(cell));
-        this.gesture = { start: at, startCell: cell, lastCell: cell, tx: this.tx, ty: this.ty, moved: false, grabbed, linePaint, secondary, boxSelect, paintSelect, longPressed: false };
+        const orderDrag = Boolean(cell && this.handlers.isOrderDragMode?.(e, secondary));
+        const boxSelect = !secondary && !orderDrag && Boolean(cell && this.handlers.isBoxMode?.(e));
+        const paintSelect = !secondary && !orderDrag && Boolean(cell && this.handlers.isPaintMode?.(e));
+        const linePaint = !secondary && !orderDrag && !boxSelect && !paintSelect && Boolean(cell && this.handlers.isLineMode?.(e));
+        const grabbed = !secondary && !orderDrag && !boxSelect && !paintSelect && !linePaint && Boolean(cell && this.handlers.onGrab(cell));
+        this.gesture = { start: at, startCell: cell, lastCell: cell, tx: this.tx, ty: this.ty, moved: false, grabbed, linePaint, orderDrag, secondary, boxSelect, paintSelect, longPressed: false };
+        if (orderDrag) {
+          const gPt = this._grid(at);
+          this.handlers.onOrderDragPreview?.(gPt, gPt);
+        }
         if (paintSelect) this.handlers.onPaintSelect?.(cell, cell);
         if (e.pointerType === 'touch' && cell && !grabbed && !linePaint) {
           clearTimeout(this._longPressTimer);
@@ -263,7 +269,9 @@ export class BoardView {
       gesture.moved = true;
       this.lastTap = null;
       clearTimeout(this._longPressTimer);
-      if (gesture.boxSelect) {
+      if (gesture.orderDrag) {
+        this.handlers.onOrderDragPreview?.(this._grid(gesture.start), this._grid(at));
+      } else if (gesture.boxSelect) {
         this.handlers.onBoxPreview?.(this._grid(gesture.start), this._grid(at));
       } else if (gesture.paintSelect) {
         const cell = this._cell(at);
@@ -285,12 +293,15 @@ export class BoardView {
       if (!this.pointers.delete(e.pointerId)) return;
       const gesture = this.gesture;
       this.gesture = null;
-      if (cancelled) this.handlers.onBoxPreview?.(null, null);
+      if (cancelled) { this.handlers.onBoxPreview?.(null, null); this.handlers.onOrderDragPreview?.(null, null); }
       if (this.pointers.size < 2) this.pinch = null;
       if (gesture && !this.suppress) {
         const cell = cancelled ? null : this._cell(this._local(e));
         if (cancelled && gesture.grabbed) this.handlers.onDrop(null);
-        if (cancelled || gesture.secondary || gesture.longPressed) {
+        if (gesture.orderDrag) {
+          if (cancelled) this.handlers.onOrderDragPreview?.(null, null);
+          else this.handlers.onOrderDragCommit?.(this._grid(gesture.start), this._grid(this._local(e)), gesture.moved);
+        } else if (cancelled || gesture.secondary || gesture.longPressed) {
           // Long-press already showed squad/terrain inspection; skip tap action.
         } else if (gesture.boxSelect && gesture.moved) {
           this.handlers.onBoxSelect?.(this._grid(gesture.start), this._grid(this._local(e)));

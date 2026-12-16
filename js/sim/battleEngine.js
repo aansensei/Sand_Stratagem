@@ -29,6 +29,7 @@ import { SeededRNG } from '../core/rng.js';
 import { StratagemManager } from './stratagems.js';
 import { BattlefieldWeather } from './weather.js';
 import { CommandSystem, ORDER_KINDS } from './commands.js';
+import { computeFormationSlots } from './formation.js';
 import { AmbushSystem } from './ambush.js';
 import { targetUtility } from '../ai/commandUtility.js';
 
@@ -116,6 +117,8 @@ export class BattleEngine {
     this.starving = starving;
     this.listeners = { ...listeners };
     this.watchMode = watchMode;
+    this._nextGroupId = 1;
+    this._moveGroups = new Map();
     this.rng = rng ? rng.fork('battle') : new SeededRNG(seed).fork('battle');
     this.stratagems = new StratagemManager(selectedStratagems);
     this.enemyStratagems = watchMode ? new StratagemManager(enemySelectedStratagems, FACTIONS.CHU) : null;
@@ -672,11 +675,59 @@ export class BattleEngine {
   _applyOrderInternal(unitIds, order) {
     if (order.kind === 'MOVE' && (!Number.isFinite(order.x) || !Number.isFinite(order.y) || order.x < 0 || order.x >= GRID_COLS || order.y < 0 || order.y >= GRID_ROWS)) return [];
     const idSet = new Set(unitIds);
-    const appliedIds = [];
+    const faction = order.faction || FACTIONS.HAN;
+    const eligible = [];
     for (const u of this.units) {
-      if (!u.alive || u.fled || (u.routed && order.kind !== 'RALLY') || u.faction !== (order.faction || FACTIONS.HAN) || !idSet.has(u.id)) continue;
+      if (!u.alive || u.fled || (u.routed && order.kind !== 'RALLY') || u.faction !== faction || !idSet.has(u.id)) continue;
+      eligible.push(u);
+    }
+    if (eligible.length === 0) return [];
+
+    const passCheck = (col, row, type, fac) => this.isTilePassable(col, row, type, fac);
+    const hasCoords = Number.isFinite(order.x) && Number.isFinite(order.y);
+    let slotMap = null;
+    let groupId = null;
+
+    if (order.kind === 'MOVE' && hasCoords) {
+      const slots = computeFormationSlots(eligible, { x: Number(order.x), y: Number(order.y) }, {
+        facing: Number.isFinite(order.facing) ? Number(order.facing) : null,
+        width: Number.isFinite(order.width) ? Number(order.width) : null,
+        isTilePassable: passCheck,
+      });
+      slotMap = new Map(slots.map((s) => [s.unitId, s]));
+      if (eligible.length > 1) {
+        groupId = this._nextGroupId++;
+        const minSpeed = Math.min(...eligible.map((u) => UNIT_STATS[u.type].speed));
+        this._moveGroups.set(groupId, { ids: eligible.map((u) => u.id), minSpeed });
+      }
+    } else if (order.kind === 'FALL_BACK' && eligible.length > 1) {
+      const dir = faction === FACTIONS.HAN ? -1 : 1;
+      const cx = eligible.reduce((n, u) => n + u.x, 0) / eligible.length;
+      const cy = eligible.reduce((n, u) => n + u.y, 0) / eligible.length;
+      const targetX = Math.max(1.2, Math.min(GRID_COLS - 1.2, cx + dir * 4.5));
+      const slots = computeFormationSlots(eligible, { x: targetX, y: cy }, {
+        facing: faction === FACTIONS.HAN ? 0 : Math.PI,
+        isTilePassable: passCheck,
+      });
+      slotMap = new Map(slots.map((s) => [s.unitId, s]));
+      groupId = this._nextGroupId++;
+      const minSpeed = Math.min(...eligible.map((u) => UNIT_STATS[u.type].speed));
+      this._moveGroups.set(groupId, { ids: eligible.map((u) => u.id), minSpeed });
+    } else if (['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(order.kind) && hasCoords && eligible.length > 1) {
+      const slots = computeFormationSlots(eligible, { x: Number(order.x), y: Number(order.y) }, {
+        facing: Number.isFinite(order.facing) ? Number(order.facing) : null,
+        width: Number.isFinite(order.width) ? Number(order.width) : null,
+        isTilePassable: passCheck,
+      });
+      slotMap = new Map(slots.map((s) => [s.unitId, s]));
+    }
+
+    const appliedIds = [];
+    for (const u of eligible) {
       if (ORDER_KINDS.includes(order.kind) && !['MOVE', 'FOCUS', 'HOLD', 'FALL_BACK'].includes(order.kind)) {
-        if (this.commandSystem.apply(u, order)) appliedIds.push(u.id);
+        const slot = slotMap?.get(u.id);
+        const unitOrder = slot ? { ...order, x: slot.x, y: slot.y, facing: slot.facing } : order;
+        if (this.commandSystem.apply(u, unitOrder)) appliedIds.push(u.id);
         continue;
       }
       u.manualOverride = order.source !== 'PLAN';
@@ -689,16 +740,27 @@ export class BattleEngine {
       if (order.kind === 'ADVANCE') {
         u.playerOrder = null;
         u.withdrawal = null;
+        u._orderGroupId = null;
       } else if (order.kind === 'HOLD') {
-        u.playerOrder = { kind: 'HOLD' };
+        u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing };
         u.withdrawal = null;
+        u._orderGroupId = null;
       } else if (order.kind === 'FALL_BACK') {
-        const destX = u.faction === FACTIONS.HAN ? Math.max(1.2, u.x - 4.5) : Math.min(GRID_COLS - 1.2, u.x + 4.5);
-        u.playerOrder = { kind: 'FALL_BACK', x: destX, y: u.y };
-        u.withdrawal = { kind: 'FALL_BACK', x: destX, y: u.y };
+        const slot = slotMap?.get(u.id);
+        const destX = slot ? slot.x : (u.faction === FACTIONS.HAN ? Math.max(1.2, u.x - 4.5) : Math.min(GRID_COLS - 1.2, u.x + 4.5));
+        const destY = slot ? slot.y : u.y;
+        const facing = slot ? slot.facing : (u.faction === FACTIONS.HAN ? 0 : Math.PI);
+        u.playerOrder = { kind: 'FALL_BACK', x: destX, y: destY, facing, groupId };
+        u.withdrawal = { kind: 'FALL_BACK', x: destX, y: destY };
+        u._orderGroupId = groupId;
       } else if (order.kind === 'MOVE') {
-        u.playerOrder = { kind: 'MOVE', x: Number(order.x), y: Number(order.y) };
+        const slot = slotMap?.get(u.id);
+        const destX = slot ? slot.x : Number(order.x);
+        const destY = slot ? slot.y : Number(order.y);
+        const facing = slot ? slot.facing : null;
+        u.playerOrder = { kind: 'MOVE', x: destX, y: destY, facing, groupId };
         u.withdrawal = null;
+        u._orderGroupId = groupId;
       } else if (order.kind === 'FOCUS') {
         u.playerOrder = {
           kind: 'FOCUS',
@@ -707,13 +769,14 @@ export class BattleEngine {
           y: order.y != null ? Number(order.y) : null,
         };
         u.withdrawal = null;
+        u._orderGroupId = null;
       } else {
         continue;
       }
       appliedIds.push(u.id);
     }
     if (order.kind === 'FALL_BACK' && appliedIds.length > 0) {
-      this.emitEvent('banner', { key: 'banner.withdraw_order', faction: order.faction || FACTIONS.HAN, kind: 'FALL_BACK' });
+      this.emitEvent('banner', { key: 'banner.withdraw_order', faction, kind: 'FALL_BACK' });
     }
     return appliedIds;
   }
@@ -1334,16 +1397,38 @@ export class BattleEngine {
       const po = u.playerOrder;
       if (po.kind === 'MOVE' || po.kind === 'FALL_BACK') {
         const d = Math.hypot(po.x - u.x, po.y - u.y);
-        if (d <= 0.45) {
-          u.playerOrder = po.kind === 'FALL_BACK' ? { kind: 'HOLD' } : null;
+        if (d <= 0.26) {
+          if (Number.isFinite(po.facing)) u.facing = po.facing;
+          u.playerOrder = { kind: 'HOLD', x: po.x, y: po.y, facing: u.facing, arrived: true };
           u.withdrawal = null;
+          u._orderGroupId = null;
         } else {
-          return { kind: 'REPOSITION', x: po.x, y: po.y, dist: d };
+          // Fight an enemy directly blocking the path without cancelling the move order
+          if (po.kind === 'MOVE' && !u.holdFire) {
+            const recentlyHit = this.tick - (u._lastAttackedTick ?? -999) <= 25;
+            const engageRadius = recentlyHit ? Math.max(effectiveRange, 1.35) : 1.25;
+            let blocker = null;
+            let bestBDist = engageRadius;
+            this._forEachNearbyUnit(u.x, u.y, engageRadius + 0.2, (e) => {
+              if (!e.alive || e.routed || e.concealed || e.faction === u.faction) return;
+              if (this.watchMode && !this.ambushSystem.canSee(u.faction, e)) return;
+              if (!stats.isRanged && this.isMeleeBlocked(u, e)) return;
+              const ed = Math.hypot(e.x - u.x, e.y - u.y);
+              if (ed <= bestBDist) {
+                bestBDist = ed;
+                blocker = e;
+              }
+            });
+            if (blocker) {
+              return { kind: 'UNIT', unit: blocker, x: blocker.x, y: blocker.y, dist: bestBDist };
+            }
+          }
+          return { kind: 'REPOSITION', x: po.x, y: po.y, dist: d, groupId: po.groupId || null };
         }
       } else if (po.kind === 'FOCUS' && po.targetId) {
-          const tgt = this.units.find((e) => e.id === po.targetId && e.faction !== u.faction && e.alive && !e.routed && !e.concealed && (!this.watchMode || this.ambushSystem.canSee(u.faction, e)));
+        const tgt = this.units.find((e) => e.id === po.targetId && e.faction !== u.faction && e.alive && !e.routed && !e.concealed && (!this.watchMode || this.ambushSystem.canSee(u.faction, e)));
         if (!tgt) {
-          u.playerOrder = null;
+          u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing };
         } else {
           return { kind: 'UNIT', unit: tgt, x: tgt.x, y: tgt.y, dist: Math.hypot(tgt.x - u.x, tgt.y - u.y) };
         }
@@ -1546,8 +1631,18 @@ export class BattleEngine {
       let score = -dist * 2.2;
       score += targetUtility(u, e, dist);
 
-      if (stats.isMounted && !stats.isRanged && (e.type === UNIT_TYPES.ARCHER || UNIT_STATS[e.type]?.isArtillery || e.type === UNIT_TYPES.SIEGE_RAM)) {
-        score += 3.2;
+      if (stats.isMounted && !stats.isRanged) {
+        if (e.type === UNIT_TYPES.ARCHER || UNIT_STATS[e.type]?.isArtillery || e.type === UNIT_TYPES.SIEGE_RAM) {
+          score += 3.6;
+        }
+        if (e.type === UNIT_TYPES.SPEARMEN) {
+          score -= 7.5;
+        }
+      }
+      if (!stats.isRanged && !stats.isMounted && !stats.isEngine) {
+        if (u.faction === FACTIONS.HAN ? e._threatensHanBackline : e._threatensChuBackline) {
+          score += 3.6;
+        }
       }
       if (stats.isRanged && UNIT_STATS[e.type]?.isMounted) {
         score += 1.4;
@@ -1568,8 +1663,9 @@ export class BattleEngine {
       }
     }
 
-    if (u.faction === FACTIONS.HAN && u.playerOrder?.kind === 'HOLD') {
-      if (bestEnemy && bestEnemy.dist <= effectiveRange) {
+    if (u.playerOrder?.kind === 'HOLD') {
+      const holdReach = stats.isRanged ? effectiveRange : Math.max(effectiveRange, 1.35);
+      if (bestEnemy && bestEnemy.dist <= holdReach) {
         return bestEnemy;
       }
       return null;
@@ -1691,8 +1787,9 @@ export class BattleEngine {
       }
     }
 
-    if (u.faction === FACTIONS.HAN && u.playerOrder?.kind === 'HOLD') {
-      if (bestEnemy && bestEnemy.kind !== 'FLAG' && bestEnemy.dist <= effectiveRange) {
+    if (u.playerOrder?.kind === 'HOLD') {
+      const holdReach = stats.isRanged ? effectiveRange : Math.max(effectiveRange, 1.35);
+      if (bestEnemy && bestEnemy.kind !== 'FLAG' && bestEnemy.dist <= holdReach) {
         return bestEnemy;
       }
       return null;
@@ -2235,25 +2332,117 @@ export class BattleEngine {
     }
   }
 
-  _applySeparation(u, vx, vy) {
+  _isChokepointTile(col, row) {
+    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
+    const t = this.stage.grid[row][col];
+    if (t === TERRAIN.GATE || t === TERRAIN.FORD || t === TERRAIN.STAIRS) return true;
+    for (let i = 0; i < this.ladders.length; i++) {
+      const l = this.ladders[i];
+      if (l.active && l.col === col && l.row === row) return true;
+    }
+    return false;
+  }
+
+  _shouldYieldAtChokepoint(u, wpX, wpY) {
+    const nc = Math.floor(wpX);
+    const nr = Math.floor(wpY);
+    if (!this._isChokepointTile(nc, nr)) return 0;
+    const uc = Math.floor(u.x);
+    const ur = Math.floor(u.y);
+    if (uc === nc && ur === nr) return 0;
     const uOnWall = u._isOnWall ?? this.isOnWall(u);
-    const minSep = 0.52;
+    const myDist = Math.hypot(wpX - u.x, wpY - u.y);
+    let yieldLevel = 0;
+    this._forEachNearbyUnit(wpX, wpY, 1.3, (other) => {
+      if (yieldLevel === 2) return;
+      if (other.id === u.id || !other.alive || other.fled || other.routed || other.faction !== u.faction) return;
+      if ((other._isOnWall ?? this.isOnWall(other)) !== uOnWall) return;
+      const oc = Math.floor(other.x);
+      const or = Math.floor(other.y);
+      const otherDist = Math.hypot(wpX - other.x, wpY - other.y);
+      const between = Math.hypot(other.x - u.x, other.y - u.y);
+      if ((oc === nc && or === nr) || (otherDist + 0.14 < myDist && between < 0.95)) {
+        yieldLevel = between < 0.78 ? 2 : Math.max(yieldLevel, 1);
+      }
+    });
+    return yieldLevel;
+  }
+
+  _getGroupPaceMult(u, target) {
+    const gid = u._orderGroupId;
+    if (!gid || !this._moveGroups.has(gid)) return 1;
+    const group = this._moveGroups.get(gid);
+    let maxRem = target.dist;
+    let activeMovers = 0;
+    for (let i = 0; i < group.ids.length; i++) {
+      const id = group.ids[i];
+      const member = this._unitById?.get(id);
+      if (!member || !member.alive || member.fled || member.routed) continue;
+      if (member._orderGroupId !== gid || !member.playerOrder) continue;
+      if (member.playerOrder.kind !== 'MOVE' && member.playerOrder.kind !== 'FALL_BACK') continue;
+      if (UNIT_STATS[member.type]?.isEngine && !UNIT_STATS[u.type]?.isEngine) continue;
+      const rem = Math.hypot(member.playerOrder.x - member.x, member.playerOrder.y - member.y);
+      if (rem > 0.35) {
+        activeMovers++;
+        if (rem > maxRem) maxRem = rem;
+      }
+    }
+    if (activeMovers <= 1) return 1;
+    const lead = maxRem - target.dist;
+    if (lead <= 1.4) return 1;
+    if (lead >= 3.2) return 0.48;
+    return Math.max(0.48, 1 - (lead - 1.4) * 0.28);
+  }
+
+  _applySeparation(u, vx, vy, isSettled = false) {
+    const uOnWall = u._isOnWall ?? this.isOnWall(u);
+    const minSep = isSettled ? 0.56 : 0.62;
     const minSepSq = minSep * minSep;
-    this._forEachNearbyUnit(u.x, u.y, 0.75, (other) => {
+    const speed = Math.hypot(vx, vy);
+    const dirX = speed > 0.05 ? vx / speed : 0;
+    const dirY = speed > 0.05 ? vy / speed : 0;
+    const scanR = isSettled ? 0.65 : 0.85;
+    let pushX = 0;
+    let pushY = 0;
+    this._forEachNearbyUnit(u.x, u.y, scanR, (other) => {
       if (other.id === u.id || !other.alive || other.fled) return;
       if ((other._isOnWall ?? this.isOnWall(other)) !== uOnWall) return;
       const sx = u.x - other.x;
       const sy = u.y - other.y;
       const sdSq = sx * sx + sy * sy;
-      if (sdSq > 0.000001 && sdSq < minSepSq) {
+      if (sdSq < 0.000001) {
+        const tie = u.id < other.id ? 1 : -1;
+        pushX += tie * 0.5;
+        return;
+      }
+      if (sdSq < minSepSq) {
         const sd = Math.sqrt(sdSq);
-        const push = ((minSep - sd) / minSep) * 1.1;
-        vx += (sx / sd) * push;
-        vy += (sy / sd) * push;
+        const strength = isSettled ? 0.8 : 1.85;
+        const push = ((minSep - sd) / minSep) * strength;
+        pushX += (sx / sd) * push;
+        pushY += (sy / sd) * push;
+      } else if (!isSettled && speed > 0.15 && other.faction === u.faction && sdSq < 1.05 * 1.05) {
+        const sd = Math.sqrt(sdSq);
+        const toOtherX = -sx / sd;
+        const toOtherY = -sy / sd;
+        const forwardDot = toOtherX * dirX + toOtherY * dirY;
+        if (forwardDot > 0.55) {
+          const cross = dirX * toOtherY - dirY * toOtherX;
+          const side = Math.abs(cross) > 0.05 ? (cross > 0 ? -1 : 1) : (u.id < other.id ? 1 : -1);
+          const tangX = -dirY * side;
+          const tangY = dirX * side;
+          const avoid = ((1.05 - sd) / (1.05 - minSep)) * speed * 0.65;
+          pushX += tangX * avoid;
+          pushY += tangY * avoid;
+        }
       }
     });
-    this._sepOut.vx = vx;
-    this._sepOut.vy = vy;
+    if (isSettled && Math.hypot(pushX, pushY) < 0.06) {
+      pushX = 0;
+      pushY = 0;
+    }
+    this._sepOut.vx = vx + pushX;
+    this._sepOut.vy = vy + pushY;
     return this._sepOut;
   }
 
@@ -2867,6 +3056,26 @@ export class BattleEngine {
     this.stratagems.update(dt, this);
     this.enemyStratagems?.update(dt, this);
     this._rebuildSpatialBuckets();
+    if ((this.tick & 3) === 0) {
+      for (let i = 0; i < this.units.length; i++) {
+        const unit = this.units[i];
+        unit._threatensHanBackline = false;
+        unit._threatensChuBackline = false;
+      }
+      for (let i = 0; i < this.units.length; i++) {
+        const unit = this.units[i];
+        if (!unit.alive || unit.routed) continue;
+        const us = UNIT_STATS[unit.type];
+        if (!us?.isEngine && !us?.isRanged) continue;
+        const isHan = unit.faction === FACTIONS.HAN;
+        this._forEachNearbyUnit(unit.x, unit.y, 3.0, (foe) => {
+          if (!foe.alive || foe.routed || foe.faction === unit.faction) return;
+          if (isHan) foe._threatensHanBackline = true;
+          else foe._threatensChuBackline = true;
+        });
+      }
+    }
+    if (!this._unitById || this._unitById.size !== this.units.length) { this._unitById = new Map(this.units.map((unit) => [unit.id, unit])); }
     if (this._activeHan.some((u) => u.hitFlash > 0) || this._activeChu.some((u) => u.hitFlash > 0)) {
       this.addMomentum(1.4 * dt);
     }
@@ -2930,6 +3139,12 @@ export class BattleEngine {
         continue;
       }
       if (!target) {
+        if (((this.tick + u.id) & 3) === 0) {
+          const sepIdle = this._applySeparation(u, 0, 0, true);
+          if (sepIdle.vx * sepIdle.vx + sepIdle.vy * sepIdle.vy > 0.0064) {
+            this._moveWithCollision(u, sepIdle.vx * 0.45, sepIdle.vy * 0.45, dt, false);
+          }
+        }
         u.isMoving = false;
         this._stepStamina(u, stats, dt, false, false, terrain);
         continue;
@@ -2952,13 +3167,16 @@ export class BattleEngine {
           u.attackTimer = stats.attackCooldown * this.getStaminaEffects(u).cooldownMult;
           didAttack = true;
         }
-        if (stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 2.1) {
-          this._stepHorseArcherKite(u, target, moveSpeed, dt);
+        const footRangedRetreat = stats.isRanged && !stats.isArtillery && !u._isOnWall && u.playerOrder?.kind !== 'HOLD' && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 1.65 && u.attackTimer > 0.35;
+        if ((stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 2.1) || footRangedRetreat) {
+          this._stepHorseArcherKite(u, target, stats.kitesMelee ? moveSpeed : moveSpeed * 0.45, dt);
         } else {
           u.isMoving = false;
-          const sep = this._applySeparation(u, 0, 0);
-          if (Math.hypot(sep.vx, sep.vy) > 0.05) {
-            this._moveWithCollision(u, sep.vx * 0.45, sep.vy * 0.45, dt, false);
+          if (((this.tick + u.id) & 3) === 0) {
+            const sep = this._applySeparation(u, 0, 0, true);
+            if (sep.vx * sep.vx + sep.vy * sep.vy > 0.0025) {
+              this._moveWithCollision(u, sep.vx * 0.45, sep.vy * 0.45, dt, false);
+            }
           }
         }
       } else {
@@ -2993,11 +3211,75 @@ export class BattleEngine {
         const dx = wp.x - u.x;
         const dy = wp.y - u.y;
         const len = Math.hypot(dx, dy);
+        let effSpeed = moveSpeed;
+        if (target.kind === 'REPOSITION') {
+          if (u._orderGroupId) effSpeed *= this._getGroupPaceMult(u, target);
+          if (target.dist < 0.45) effSpeed *= Math.max(0.55, target.dist / 0.45);
+        }
+        const yieldLevel = this._shouldYieldAtChokepoint(u, wp.x, wp.y);
+        if (yieldLevel === 2) effSpeed = 0;
+        else if (yieldLevel === 1) effSpeed *= 0.22;
 
-        if (len > 0.02) {
-          const sep = this._applySeparation(u, (dx / len) * moveSpeed, (dy / len) * moveSpeed);
+        if (len > 0.02 && effSpeed > 0.02) {
+          let steerX = dx / len;
+          let steerY = dy / len;
+          // Cavalry rides around spearmen instead of straight into braced pikes
+          if (stats.isMounted && !stats.isRanged) {
+            const tgtId = target.unit?.id;
+            let avoidX = 0;
+            let avoidY = 0;
+            this._forEachNearbyUnit(u.x, u.y, 2.5, (other) => {
+              if (!other.alive || other.routed || other.faction === u.faction || other.type !== UNIT_TYPES.SPEARMEN) return;
+              if (other.id === tgtId) return;
+              const ox = other.x - u.x;
+              const oy = other.y - u.y;
+              const od = Math.hypot(ox, oy);
+              if (od < 0.05 || od > 2.4) return;
+              const dot = (ox / od) * steerX + (oy / od) * steerY;
+              if (dot > 0.25) {
+                const cross = steerX * oy - steerY * ox;
+                const side = cross >= 0 ? -1 : 1;
+                const w = ((2.4 - od) / 2.4) * 1.15;
+                avoidX += (-steerY * side) * w;
+                avoidY += (steerX * side) * w;
+              }
+            });
+            if (Math.hypot(avoidX, avoidY) > 0.01) {
+              const nx = steerX + avoidX;
+              const ny = steerY + avoidY;
+              const nlen = Math.hypot(nx, ny) || 1;
+              steerX = nx / nlen;
+              steerY = ny / nlen;
+            }
+          }
+          // Ground archers keep friendly melee between themselves and the enemy
+          if (stats.isRanged && !stats.isArtillery && !u._isOnWall && !u.playerOrder && !u.tacticalOrder && target.kind === 'UNIT' && target.dist > effectiveRange) {
+            if (((this.tick + u.id) & 3) === 0) {
+              const allies = u.faction === FACTIONS.HAN ? this._activeHan : this._activeChu;
+              let meleeAhead = false;
+              let meleeBehind = false;
+              const fwd = u.faction === FACTIONS.HAN ? 1 : -1;
+              for (let ai = 0; ai < allies.length; ai++) {
+                const ally = allies[ai];
+                if (!ally.alive || ally.routed || UNIT_STATS[ally.type]?.isRanged || UNIT_STATS[ally.type]?.isEngine) continue;
+                if (Math.abs(ally.y - u.y) > 4.5) continue;
+                const rel = (ally.x - u.x) * fwd;
+                if (rel >= 0.4) { meleeAhead = true; break; }
+                else if (rel > -3.2) meleeBehind = true;
+              }
+              u._waitForScreen = !meleeAhead && meleeBehind;
+            }
+            if (u._waitForScreen) effSpeed *= 0.25;
+          }
+          const desVx = steerX * effSpeed;
+          const desVy = steerY * effSpeed;
+          const sep = this._applySeparation(u, desVx, desVy, false);
           this._moveWithCollision(u, sep.vx, sep.vy, dt, false);
-          u.facing = Math.atan2(sep.vy, sep.vx);
+          if (sep.vx * dx + sep.vy * dy > 0 && Math.hypot(sep.vx, sep.vy) > 0.2) {
+            u.facing = Math.atan2(sep.vy, sep.vx);
+          } else {
+            u.facing = Math.atan2(dy, dx);
+          }
           // A squad hemmed in and creeping under this step length counts as standing
           u.isMoving = Math.hypot(u.x - u.prevX, u.y - u.prevY) >= 0.005;
         } else {
