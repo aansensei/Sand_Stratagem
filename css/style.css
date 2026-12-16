@@ -912,14 +912,14 @@ details:not([open]) > :not(summary) { display: none; }
   pointer-events: none;
 }
 
-.acl-meta {
+.acl-info {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
-.acl-head {
+.acl-name-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -958,12 +958,12 @@ details:not([open]) > :not(summary) { display: none; }
   font-weight: 700;
 }
 
-.acl-match.beats {
+.acl-match.acl-beats {
   color: var(--han);
   background: rgba(36, 122, 104, 0.12);
 }
 
-.acl-match.fears {
+.acl-match.acl-fears {
   color: var(--chu);
   background: rgba(184, 48, 37, 0.12);
 }
@@ -981,7 +981,7 @@ details:not([open]) > :not(summary) { display: none; }
   flex-shrink: 0;
 }
 
-.acl-btn {
+.acl-step {
   min-width: 44px;
   min-height: 44px;
   font-size: 22px;
@@ -993,17 +993,17 @@ details:not([open]) > :not(summary) { display: none; }
   border-radius: 3px;
 }
 
-.acl-btn:not(:disabled):hover {
+.acl-step:not(:disabled):hover {
   background: var(--ink);
   color: var(--paper-hi);
 }
 
-.acl-btn:disabled {
+.acl-step:disabled {
   opacity: 0.38;
   cursor: not-allowed;
 }
 
-.acl-count-btn {
+.acl-count {
   min-width: 44px;
   min-height: 44px;
   padding: 0 6px;
@@ -1497,4 +1497,14 @@ details:not([open]) > :not(summary) { display: none; }
   .battle-stratagem-strip .stratagem-status {
     display: none;
   }
+}
+
+/* A phone held sideways has little height, so each unit fits one short line with its count buttons */
+@media (orientation: landscape) and (max-height: 520px) {
+  .acl-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 4px 2px; }
+  .acl-pic, .acl-matchups, .acl-reason { display: none; }
+  .acl-name { font-size: 15px; }
+  .acl-step, .acl-count { min-width: 40px; min-height: 40px; }
+  .acl-presets { gap: 4px; }
+  .acl-preset-btn { min-height: 32px; padding: 2px 8px; font-size: 14px; }
 }

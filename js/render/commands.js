@@ -155,7 +155,8 @@ export function drawColumnBadges(g, proj, units, columns, selected, zoom, showBo
     const [x, y] = proj.point(unit.x, unit.y);
     g.save(); g.fillStyle = col.color; g.beginPath(); g.arc(x + proj.c * .3, y - proj.c * .35, Math.max(5, proj.c * .13), 0, Math.PI * 2); g.fill();
     g.fillStyle = '#f1e9d6'; g.font = 'bold 9px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(col.id), x + proj.c * .3, y - proj.c * .35);
-    if (unit.orderLabel && (zoom >= 2 || selected?.has(unit.id))) {
+    // Order words show when zoomed in or for a lone selection, so a group never stacks them
+    if (unit.orderLabel && (zoom >= 2 || (selected?.size === 1 && selected.has(unit.id)))) {
       g.font = '10px sans-serif'; g.strokeStyle = '#f1e9d6'; g.lineWidth = 3;
       const text = t(unit.orderReason || `order.${unit.orderLabel}`);
       g.strokeText(text, x, y + proj.c * .52); g.fillStyle = '#141110'; g.fillText(text, x, y + proj.c * .52);
