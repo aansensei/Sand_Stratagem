@@ -1508,3 +1508,32 @@ details:not([open]) > :not(summary) { display: none; }
   .acl-presets { gap: 4px; }
   .acl-preset-btn { min-height: 32px; padding: 2px 8px; font-size: 14px; }
 }
+
+/* Formations stay on one swipeable line so they never push the unit list or the map away */
+.war-screen .formation-row-strip {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+
+.war-screen .formation-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Only squads still waiting to be placed take up room in the deploy strip */
+.war-screen[data-phase="DEPLOYMENT"] .reserve-item:disabled {
+  display: none;
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .deploy-bottom-strip { padding: 4px 8px calc(4px + var(--safe-b)); gap: 6px; }
+  .deploy-bottom-strip .formation-chip { min-height: 34px; padding: 2px 8px; }
+  .deploy-bottom-strip .formation-chip img { width: 26px; height: 21px; }
+  .deploy-tray-wrap { flex: 1 1 0; }
+  .deploy-bottom-strip #all-deployed { display: none; }
+  .deploy-strip-actions .ink-btn, .deploy-strip-actions .big-action-btn { min-height: 38px; }
+}

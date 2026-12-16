@@ -235,7 +235,8 @@ export class SimpleSetup {
     // Two short rows directly under the Deploy button: Formations & Stratagems
     const formSection = el('div', null, 'short-row-block');
     formSection.append(el('span', 'simple.formation', 'short-row-label'));
-    this.warFormationRow = formationRow((id) => { app.formation = id; });
+    // A new shape drops the placed squads so the next deploy lines them up in it
+    this.warFormationRow = formationRow((id) => { app.formation = id; app.hanDeployments = []; });
     formSection.append(this.warFormationRow);
 
     const skillSection = el('div', null, 'short-row-block');
@@ -248,7 +249,7 @@ export class SimpleSetup {
     const needUnitNote = $('need-unit-note');
     const oldStatStrip = panelLogi.querySelector('.stat-strip');
     if (oldStatStrip) oldStatStrip.classList.add('hidden');
-    logiScroll.replaceChildren(warCounterHost, needUnitNote, btnDeploy, formSection, skillSection, hiddenLogi);
+    logiScroll.replaceChildren(formSection, warCounterHost, needUnitNote, btnDeploy, skillSection, hiddenLogi);
     if (logiBottom) logiBottom.classList.add('hidden');
 
     // 2. Deploy screen (#panel-deployment): map large, remaining squads in one strip at bottom, Fight button
@@ -283,7 +284,8 @@ export class SimpleSetup {
     trayWrap.append(reserveTray, allDeployed);
     const deployActions = el('div', null, 'deploy-strip-actions');
     deployActions.append(needDeployNote, btnAutoDeploy, btnClearDeploy, btnFight);
-    deployStrip.append(trayWrap, deployActions);
+    this.deployFormationRow = formationRow((id) => { app._useFormation(id); });
+    deployStrip.append(this.deployFormationRow, trayWrap, deployActions);
     panelDeploy.replaceChildren(deployStrip, hiddenDeploy);
 
     // 3. Battle screen: map fills screen, one bottom bar only (unit type buttons, 4 big orders, 5 stratagems)
@@ -432,6 +434,9 @@ export class SimpleSetup {
 
   sync() {
     const app = this.app;
+    for (const btn of this.deployFormationRow?.children || []) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.formation === app.formation));
+    }
     const isWatch = Boolean(app.watchSetup);
     this.customMain.classList.toggle('hidden', isWatch);
     this.watchMain.classList.toggle('hidden', !isWatch);
