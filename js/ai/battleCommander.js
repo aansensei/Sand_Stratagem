@@ -22,6 +22,8 @@ export class BattleCommander {
     this.sortieState = { active: false, returning: false, untilTick: 0, returnPoint: null };
   }
 
+  get bold() { return this.temper === 'AGGRESSIVE' || this.temper === 'SENSEI'; }
+
   observe() {
     this.own = this.engine.units.filter((u) => u.faction === this.faction && active(u));
     this.seen = this.engine.units.filter((u) => u.faction !== this.faction && active(u) && this.engine.ambushSystem.canSee(this.faction, u));
@@ -57,6 +59,8 @@ export class BattleCommander {
   }
 
   plan(id, steps, force = false) {
+    // A column held back for a surprise takes no orders from the ordinary plan
+    if (this.heldColumn === id) return;
     const col = this.engine.commandSystem.column(id, this.faction); if (!col) return;
     const signature = this._stepSignature(steps);
     if (!force && this.signatures.get(id) === signature) return;
@@ -154,7 +158,7 @@ export class BattleCommander {
       const front = this.safePoint(gate.col - 1.8, gate.row + .5);
       this.think(e.elapsed < 10 ? 'SCOUT' : 'BREACH', e.elapsed < 10 ? 'KNOW_TERRAIN' : 'WEAK_GATE');
       // Melee line leads and escorts engines toward the focused gate
-      this.plan(1, [step(front, this.temper === 'CAUTIOUS' ? 'CAUTIOUS' : 'STEADY'), step(target, this.temper === 'AGGRESSIVE' ? 'CHARGE' : 'STEADY'), step(destination)]);
+      this.plan(1, [step(front, this.temper === 'CAUTIOUS' ? 'CAUTIOUS' : 'STEADY'), step(target, this.bold ? 'CHARGE' : 'STEADY'), step(destination)]);
       this.plan(4, [step(target), step(destination)]);
       // Archers stay behind the melee front line at firing range
       const archerPt = this.safePoint(Math.max(1.5, gate.col - 4.2), gate.row + .5, 'ARCHER');
@@ -236,11 +240,103 @@ export class BattleCommander {
     this.plan(5, [step(holdPt, 'STEADY')]);
   }
 
+  // Lightning war: mass on the weaker wing, drive the horse through into the enemy rear, and pin the front with foot
+  blitz() {
+    const forward = this.faction === FACTIONS.HAN ? 1 : -1;
+    if (!this.wing) {
+      // Spears are what stops horse, so they weigh double when choosing where to break through
+      const weight = (top) => this.seen.filter((u) => (u.y < GRID_ROWS / 2) === top).reduce((n, u) => n + (u.type === UNIT_TYPES.SPEARMEN ? 2 : 1), 0);
+      this.wing = weight(true) <= weight(false) ? 2.5 : GRID_ROWS - 2.5;
+    }
+    const home = center(this.own);
+    const enemy = center(this.seen);
+    const shooters = this.seen.filter((u) => UNIT_STATS[u.type].isRanged && !this.engine.isOnWall(u)).sort((a, b) => (b.x - a.x) * forward || a.id.localeCompare(b.id));
+    const flag = point(this.engine.stage.flagPos.col + .5, this.engine.stage.flagPos.row + .5);
+    const rear = shooters[0] ? point(shooters[0].x, shooters[0].y) : this.faction === FACTIONS.HAN ? flag : point(enemy.x, enemy.y);
+    const gate = this.faction === FACTIONS.HAN ? this.chooseGate() : null;
+    const door = gate ? { kind: 'GATE', x: gate.col + .5, y: gate.row + .5 } : null;
+    const corner = this.safePoint(Math.max(1.5, Math.min(GRID_COLS - 1.5, enemy.x)), this.wing, 'CAVALRY');
+    const horse = this.own.filter((u) => UNIT_STATS[u.type].isMounted);
+    // Once the horse is past the corner it stays committed to the rear, so it never turns back to it
+    if (horse.length && (center(horse).x - corner.x) * forward >= -1) this.broke = true;
+    this.think('BLITZ', 'BREAKTHROUGH');
+    if (door) {
+      this.plan(1, [step(door, 'CHARGE'), step(rear, 'CHARGE')]);
+      this.plan(2, [step(door, 'CHARGE'), step(rear, 'CHARGE')]);
+      this.plan(4, [step(door, 'STEADY'), step(flag, 'STEADY')]);
+    } else {
+      this.plan(2, this.broke ? [step(rear, 'CHARGE')] : [step(corner, 'CHARGE'), step(rear, 'CHARGE')]);
+      const pin = this.safePoint(home.x + forward * 2.5, home.y);
+      this.plan(1, [step(this.broke ? point(enemy.x, enemy.y) : pin, this.broke ? 'CHARGE' : 'STEADY')]);
+      this.plan(4, [step(flag, 'STEADY')]);
+    }
+    this.plan(3, [step(this.safePoint(home.x + forward * 2, this.wing, 'ARCHER'), 'STEADY')]);
+    this.plan(5, [step(door || rear, 'CHARGE')]);
+  }
+
+  // AanSensei's instincts stand in for the ordinary plan: all in when behind with a chance left, pounce on a
+  // stray squad, lie in wait early, then strike like lightning. Returns false for every other commander.
+  instinct() {
+    if (this.temper !== 'SENSEI') return false;
+    const strength = (list) => list.reduce((n, u) => n + UNIT_STATS[u.type].atk * (u.hp / u.maxHp), 0);
+    const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const mine = strength(this.own);
+    const theirs = strength(this.seen);
+    const thinned = this.own.length < this.engine.initialCounts[this.faction] * .75;
+    // Intact walls are worth more than a charge, so a defender only goes all in once a gate has fallen
+    const exposed = this.faction === FACTIONS.HAN || !this.engine.stage.gates.length || this.engine.stage.gates.some((g) => g.breached);
+    if (thinned && exposed && mine < theirs && mine >= theirs * .4) this.allIn = true;
+    const home = center(this.own);
+    const reachable = this.seen.filter((u) => !this.engine.isOnWall(u)).sort((a, b) => apart(a, home) - apart(b, home) || a.id.localeCompare(b.id));
+    if (this.allIn) {
+      const gate = this.faction === FACTIONS.HAN ? this.chooseGate() : null;
+      const foe = this.seen.find((u) => u.isCommander) || reachable[0];
+      const flag = point(this.engine.stage.flagPos.col + .5, this.engine.stage.flagPos.row + .5);
+      const target = gate ? { kind: 'GATE', x: gate.col + .5, y: gate.row + .5 } : foe ? point(foe.x, foe.y) : flag;
+      this.think('ALL_IN', 'LAST_CHANCE');
+      for (let id = 1; id <= 5; id++) this.plan(id, [step(target, 'CHARGE')]);
+      for (const u of this.own.filter((unit) => unit.ambushWaiting)) this.engine.signalColumn(u.columnId || 1, this.faction);
+      return true;
+    }
+    if (this.faction === FACTIONS.CHU) {
+      // Defending, the walls stay manned while the horse lies in wait, and it strikes once shooters stand unguarded
+      const prey = reachable.find((u) => UNIT_STATS[u.type].isRanged && this.seen.filter((other) => other !== u && !UNIT_STATS[other.type].isRanged && apart(other, u) < 3).length < 2);
+      this.heldColumn = 2;
+      this.defend();
+      this.heldColumn = null;
+      if (prey) {
+        this.think('BLITZ', 'BREAKTHROUGH');
+        const corner = this.safePoint(prey.x, prey.y < GRID_ROWS / 2 ? 2.5 : GRID_ROWS - 2.5, 'CAVALRY');
+        this.plan(2, [step(corner, 'CHARGE'), step(point(prey.x, prey.y), 'CHARGE')]);
+      } else {
+        this.think('LURK', 'WAIT_PREY');
+        const home = this.engine.stage.flagPos;
+        this.plan(2, [step(this.safePoint(home.col - 2, this.flankRow, 'CAVALRY'), 'CAUTIOUS')]);
+      }
+      return true;
+    }
+    const stray = mine >= theirs * .7 && reachable.find((u) => apart(u, home) < 7 && this.seen.filter((other) => other !== u && apart(other, u) < 2.5).length < 2);
+    if (stray) {
+      this.think('FLANK', 'STRAY_PREY');
+      const target = point(stray.x, stray.y);
+      this.plan(2, [step(target, 'CHARGE')]);
+      this.plan(1, [step(target, 'CHARGE')]);
+      return true;
+    }
+    if (this.engine.elapsed < 30 && !this.seen.some((e) => this.own.some((u) => apart(u, e) < 4))) {
+      this.think('LURK', 'WAIT_PREY');
+      for (let id = 1; id <= 5; id++) this.plan(id, [step(this.safePoint(home.x, home.y), 'CAUTIOUS')]);
+      return true;
+    }
+    this.blitz();
+    return true;
+  }
+
   reserves() {
     const groups = this.faction === FACTIONS.HAN ? this.engine.reserves.han : this.engine.reserves.chu;
     const committed = groups.filter((g) => g.called || g.released).length;
     const underPressure = this.seen.length > this.own.length * .65 || this.own.length < this.engine.initialCounts[this.faction] * .65;
-    if (this.engine.elapsed < (!this.own.length ? 0 : committed ? 125 : underPressure ? 30 : 65)) return;
+    if (this.engine.elapsed < (!this.own.length || this.allIn ? 0 : committed ? 125 : underPressure ? 30 : 65)) return;
     const next = groups.find((g) => !g.called && !g.released && !g.cancelled);
     if (next) {
       const target = this.chooseGate();
@@ -300,7 +396,7 @@ export class BattleCommander {
 
   act() {
     if (!this.own.length) { this.reserves(); return; }
-    if (this.faction === FACTIONS.HAN) this.attack(); else this.defend();
+    if (!this.instinct()) { if (this.faction === FACTIONS.HAN) this.attack(); else this.defend(); }
     for (const u of this.own.filter((unit) => unit.ambushWaiting)) if (this.seen.some((enemy) => Math.hypot(enemy.x - u.x, enemy.y - u.y) < 4.5) || this.faction === FACTIONS.HAN && this.engine.elapsed > 18) this.engine.signalColumn(u.columnId || 1, this.faction);
     this.reserves(); this.stratagems(); this.preventIdle();
   }

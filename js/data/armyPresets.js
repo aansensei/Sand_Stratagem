@@ -41,11 +41,19 @@ function point(kind, index, count, stats = {}) {
   return { col: 5 + index % 4, row: index % 2 ? 2 : 11 };
 }
 
+// The lightning war shape: horse packed into a spearhead on one wing, foot pinning the middle, shooters behind the spearhead
+function blitzPoint(index, stats) {
+  if (stats.isMounted) return { col: 9 - index % 3, row: 1 + index % 4 };
+  if (stats.isEngine) return { col: 3, row: 4 + index % 5 };
+  if (stats.isRanged) return { col: 5 - index % 2, row: 3 + index % 6 };
+  return { col: 7 - Math.floor(index / 24), row: 5 + index % 7 };
+}
+
 export function placeFormation(stage, units, kind = 'LINE', faction = FACTIONS.HAN) {
   const used = new Set();
   return units.map((unit, index) => {
     const stats = UNIT_STATS[unit.type];
-    const desired = point(kind, index, units.length, stats);
+    const desired = kind === 'BLITZ' ? blitzPoint(index, stats) : point(kind, index, units.length, stats);
     if (faction === FACTIONS.CHU) desired.col = GRID_COLS - 1 - desired.col;
     const candidates = [];
     for (let row = 0; row < GRID_ROWS; row++) for (let col = faction === FACTIONS.HAN ? 0 : 15; col <= (faction === FACTIONS.HAN ? HAN_DEPLOY_MAX_COL : 23); col++) {

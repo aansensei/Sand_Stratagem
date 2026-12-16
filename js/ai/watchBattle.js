@@ -16,6 +16,7 @@ export function chooseWatchStratagems(temper, faction, seed) {
     AGGRESSIVE: ['DECOY', 'AMBUSH', 'FIRE_ATTACK', 'NIGHT_RAID', 'CHU_SONGS', 'VOLLEY', faction === 'HAN' ? 'SABOTAGE' : 'FORTIFY'],
     CAUTIOUS: ['FORTIFY', 'TRIAGE', 'RESUPPLY', 'SMOKE', 'RALLY', 'REVEAL', 'CUT_WATER'],
     BALANCED: ['DECOY', 'RALLY', 'FIRE_ATTACK', 'CHU_SONGS', 'FEIGNED_RETREAT', 'VOLLEY', 'AMBUSH'],
+    SENSEI: ['AMBUSH', 'DECOY', 'FEIGNED_RETREAT', 'NIGHT_RAID', 'CHU_SONGS', 'VOLLEY', 'FIRE_ATTACK'],
   };
   return new SeededRNG(`${seed}:${faction}:loadout`).shuffle(pools[temper] || pools.BALANCED).slice(0, 5);
 }
@@ -39,12 +40,14 @@ function buildPlacementsFromCounts(stage, counts, formation, faction) {
 }
 
 export function buildWatchScenario(config, seed = config.seed || 'WATCH-2026') {
-  const style = (temper) => temper === 'AGGRESSIVE' ? 'HORSE' : temper === 'CAUTIOUS' ? 'ARCHERS' : 'BALANCED';
-  const shape = (temper) => temper === 'AGGRESSIVE' ? 'WEDGE' : temper === 'CAUTIOUS' ? 'TURTLE' : 'CRANE';
+  const style = (temper) => temper === 'AGGRESSIVE' || temper === 'SENSEI' ? 'HORSE' : temper === 'CAUTIOUS' ? 'ARCHERS' : 'BALANCED';
+  const shape = (temper) => temper === 'AGGRESSIVE' ? 'WEDGE' : temper === 'CAUTIOUS' ? 'TURTLE' : temper === 'SENSEI' ? 'BLITZ' : 'CRANE';
   const attackers = config.attackerTemper || 'BALANCED'; const defenders = config.enemyTemper || 'BALANCED';
   const chuFormation = !config.chuFormation || config.chuFormation === 'AUTO' ? shape(defenders) : config.chuFormation;
   const hanFormation = !config.hanFormation || config.hanFormation === 'AUTO' ? shape(attackers) : config.hanFormation;
-  const scene = buildCustomScenario({ ...config, seed, aiDiff: 'STANDARD', chuArmy: !config.chuArmy || config.chuArmy === 'AUTO' ? style(defenders) : config.chuArmy, chuFormation });
+  const scene = buildCustomScenario({ ...config, seed, aiDiff: 'STANDARD', chuArmy: !config.chuArmy || config.chuArmy === 'AUTO' ? style(defenders) : config.chuArmy, chuFormation: chuFormation === 'BLITZ' ? 'LINE' : chuFormation });
+  // The lightning war shape belongs to watch commanders, so it is laid over the built scenario
+  if (chuFormation === 'BLITZ') scene.chuPlan.placements = placeFormation(scene.stage, scene.chuPlan.placements, 'BLITZ', FACTIONS.CHU);
 
   if (hasAnyCounts(config.chuCounts)) {
     const builtChu = buildPlacementsFromCounts(scene.stage, config.chuCounts, chuFormation, FACTIONS.CHU);

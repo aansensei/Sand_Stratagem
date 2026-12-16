@@ -6,7 +6,7 @@ import { ARMY_PRESETS, FORMATIONS } from './armyPresets.js';
 export const CUSTOM_PRESETS = ['FORTRESS', 'OPEN', 'RIVER', 'RUINS'];
 export const CUSTOM_WEATHER = ['RANDOM', 'CLEAR', 'RAIN', 'STORM'];
 export const CUSTOM_TIMES = ['DAY', 'DAWN', 'DUSK', 'NIGHT'];
-export const COMMAND_TEMPER = ['BALANCED', 'AGGRESSIVE', 'CAUTIOUS'];
+export const COMMAND_TEMPER = ['BALANCED', 'AGGRESSIVE', 'CAUTIOUS', 'SENSEI'];
 export const CUSTOM_OBJECTIVES = ['AUTO', ...Object.values(OBJECTIVE_TYPES)];
 
 export function normalizeCustomOptions(cfg) {

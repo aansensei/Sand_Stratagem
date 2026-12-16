@@ -11,6 +11,7 @@ import { ARMY_PRESETS, draftArmy, placeFormation } from '../data/armyPresets.js'
 import { buildWatchScenario } from '../ai/watchBattle.js';
 import { buildScenario, createEngine } from '../sim/scenario.js';
 import { BRAIN_LIMITS, makeBrain, startGenome } from './squadBrain.js';
+import { COMMON_BRAIN, GENERAL_BRAINS } from './weights.js';
 
 const BEST = new URL('./brain-best.json', import.meta.url);
 const WEIGHTS = new URL('./weights.js', import.meta.url);
@@ -19,10 +20,12 @@ const TEMPERS = ['BALANCED', 'AGGRESSIVE', 'CAUTIOUS'];
 const POPULATION = 32;
 const ELITE = 8;
 const GENERATIONS = { common: 12, general: 6 };
+// Each repeated training round plays battles with its own seeds
+const ROUND = process.env.ROUND || '1';
 const CAMPAIGN_GENERALS = ['zhang_han', 'wei_bao', 'chen_yu', 'zang_tu', 'long_ju', 'xiang_yu'];
 // Watch mode tempers that stand for a general
 const WATCH_TEMPER = { han_xin: 'BALANCED', long_ju: 'BALANCED', xiang_yu: 'AGGRESSIVE' };
-const ALL_GENERALS = ['han_xin', ...CAMPAIGN_GENERALS];
+const ALL_GENERALS = ['han_xin', 'aansensei', ...CAMPAIGN_GENERALS];
 
 function campaignBattle({ stageId, seed, preset }) {
   const { stage, doctrine, chuPlan } = buildScenario(stageId, seed);
@@ -98,6 +101,15 @@ function matches(who, round, label) {
     for (let i = 0; i < 12; i++) list.push({ side: FACTIONS.HAN, seed: `${label}-${round}-${i}`, hanTemper: WATCH_TEMPER.han_xin, chuTemper: TEMPERS[i % TEMPERS.length] });
     return list;
   }
+  // AanSensei leads either side, so half the battles are fought from each
+  if (who === 'aansensei') {
+    for (let i = 0; i < 12; i++) {
+      const han = i % 2 === 0;
+      const other = TEMPERS[(i >> 1) % TEMPERS.length];
+      list.push({ side: han ? FACTIONS.HAN : FACTIONS.CHU, seed: `${label}-${round}-${i}`, hanTemper: han ? 'SENSEI' : other, chuTemper: han ? other : 'SENSEI' });
+    }
+    return list;
+  }
   const stage = CAMPAIGN_STAGES.find((s) => s.campaign.commanderKey === `commander.${who}.name`);
   for (let i = 0; i < 8; i++) list.push({ stageId: stage.id, side: FACTIONS.CHU, seed: `${label}-${who}-${round}-${i}`, preset: PRESETS[(round + i) % PRESETS.length] });
   if (WATCH_TEMPER[who]) {
@@ -111,8 +123,8 @@ async function evolve(workers, who, start, foe, spreadSize, generations) {
   let mean = [...start];
   let spread = BRAIN_LIMITS.map(() => spreadSize);
   for (let g = 0; g < generations; g++) {
-    const games = matches(who, g, 'train');
-    const candidates = [who === 'common' ? null : start, ...Array.from({ length: POPULATION }, () => mean.map((m, i) => {
+    const games = matches(who, g, `train${ROUND}`);
+    const candidates = [who === 'common' ? foe : start, ...Array.from({ length: POPULATION }, () => mean.map((m, i) => {
       const [lo, hi] = BRAIN_LIMITS[i];
       return Math.max(lo, Math.min(hi, m + gauss() * spread[i]));
     }))];
@@ -133,7 +145,7 @@ async function evolve(workers, who, start, foe, spreadSize, generations) {
 
 // Paired comparison on unseen seeds: the same battles with the new genome and with the old one
 async function check(workers, who, genome, old, foe) {
-  const games = Array.from({ length: who === 'common' ? 8 : 5 }, (_, round) => matches(who, round, 'unseen')).flat();
+  const games = Array.from({ length: who === 'common' ? 8 : 5 }, (_, round) => matches(who, round, `unseen${ROUND}`)).flat();
   const results = await workers.run([old, genome].flatMap((weights) => games.map((game) => ({ ...game, weights, foe }))));
   const before = results.slice(0, games.length);
   const after = results.slice(games.length);
@@ -148,17 +160,19 @@ async function check(workers, who, genome, old, foe) {
 const read = (url) => JSON.parse(readFileSync(url, 'utf8'));
 const generalFile = (who) => new URL(`./brain-${who}.json`, import.meta.url);
 
-// The common brain learns against the hand written rules, playing both sides
+// The common brain first learns against the hand written rules, and in later rounds against its own last self
 async function learnCommon(workers) {
-  const learned = await evolve(workers, 'common', startGenome(gauss), null, 0.5, GENERATIONS.common);
-  writeFileSync(BEST, JSON.stringify({ common: (await check(workers, 'common', learned, null, null)) ? learned : false }));
+  const old = COMMON_BRAIN;
+  const learned = await evolve(workers, 'common', old || startGenome(gauss), old, old ? 0.3 : 0.5, GENERATIONS.common);
+  writeFileSync(BEST, JSON.stringify({ common: (await check(workers, 'common', learned, old, old)) ? learned : old }));
 }
 
-// Each general continues from the common brain and keeps the result only if it beats the common brain on unseen seeds
+// Each general continues from their own brain, or the common one, and keeps the result only if it beats that on unseen seeds
 async function learnGeneral(workers, who) {
   const common = read(BEST).common || null;
-  const learned = await evolve(workers, who, common || startGenome(gauss), common, 0.35, GENERATIONS.general);
-  writeFileSync(generalFile(who), JSON.stringify((await check(workers, who, learned, common, common)) ? learned : null));
+  const old = GENERAL_BRAINS[who] || common;
+  const learned = await evolve(workers, who, old || startGenome(gauss), common, 0.35, GENERATIONS.general);
+  writeFileSync(generalFile(who), JSON.stringify((await check(workers, who, learned, old, common)) ? learned : GENERAL_BRAINS[who] || null));
 }
 
 function collect() {

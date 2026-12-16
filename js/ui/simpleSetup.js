@@ -165,7 +165,7 @@ export class SimpleSetup {
     for (const side of ['HAN', 'CHU']) {
       const pane = el('div', null, `watch-side-pane side-${side.toLowerCase()}`);
       const metaRow = el('div', null, 'watch-meta-row');
-      const commander = choice('watch.commander', ['BALANCED', 'AGGRESSIVE', 'CAUTIOUS'], (id) => `commander.${side}.${id}`, (value) => {
+      const commander = choice('watch.commander', ['BALANCED', 'AGGRESSIVE', 'CAUTIOUS', 'SENSEI'], (id) => `commander.${side}.${id}`, (value) => {
         app.customCfg[side === 'HAN' ? 'attackerTemper' : 'enemyTemper'] = value;
         app._renderCustom();
       });

@@ -4,7 +4,7 @@ import { makeBrain } from './squadBrain.js';
 import { COMMON_BRAIN, GENERAL_BRAINS } from './weights.js';
 
 // The generals picked in watch mode by side and temper. Campaign generals are named by their stage.
-const WATCH_GENERALS = { HAN: { BALANCED: 'han_xin' }, CHU: { BALANCED: 'long_ju', AGGRESSIVE: 'xiang_yu' } };
+const WATCH_GENERALS = { HAN: { BALANCED: 'han_xin', SENSEI: 'aansensei' }, CHU: { BALANCED: 'long_ju', AGGRESSIVE: 'xiang_yu', SENSEI: 'aansensei' } };
 
 export function generalOf(faction, stage, watchCommanders) {
   if (watchCommanders) return WATCH_GENERALS[faction]?.[watchCommanders[faction]?.temper || 'BALANCED'] || null;
