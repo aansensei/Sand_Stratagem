@@ -15,4 +15,4 @@ node js/ml/train.mjs
 
 A new brain is kept only if it beats the one it started from on battles it never saw.
 
-The `Train squad brains` workflow runs the same steps on GitHub, commits better weights to its branch and starts again. Set the repository variable `TRAIN_LOOP` to `off` to stop it.
+The `Train squad brains` workflow runs the same steps on GitHub, keeps better weights only if the tests pass, brings its branch and `main` level (which publishes the site) and starts again. Set the repository variable `TRAIN_LOOP` to `off` to stop it.

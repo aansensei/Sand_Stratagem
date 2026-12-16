@@ -5,6 +5,8 @@
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { FACTIONS, UNIT_ORDER } from '../core/constants.js';
 import { CAMPAIGN_STAGES } from '../data/campaign.js';
 import { ARMY_PRESETS, draftArmy, placeFormation } from '../data/armyPresets.js';
@@ -160,11 +162,24 @@ async function check(workers, who, genome, old, foe) {
 const read = (url) => JSON.parse(readFileSync(url, 'utf8'));
 const generalFile = (who) => new URL(`./brain-${who}.json`, import.meta.url);
 
+const weightsSource = (common, generals) => `// Genomes found by train.mjs. A general without one uses the common brain, and a null common brain plays the hand written rules.\nexport const COMMON_BRAIN = ${JSON.stringify(common)};\nexport const GENERAL_BRAINS = ${JSON.stringify(generals)};\n`;
+
+// Every squad in the game plays the common brain, so it is kept only if the tests, counter rules included, still pass with it
+function keepsRules(genome) {
+  const before = readFileSync(WEIGHTS);
+  writeFileSync(WEIGHTS, weightsSource(genome, GENERAL_BRAINS));
+  const tests = spawnSync(process.execPath, ['--test', '--test-skip-pattern=performance'], { cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'inherit' });
+  writeFileSync(WEIGHTS, before);
+  if (tests.status !== 0) console.log('common brain dropped: the tests fail with it');
+  return tests.status === 0;
+}
+
 // The common brain first learns against the hand written rules, and in later rounds against its own last self
 async function learnCommon(workers) {
   const old = COMMON_BRAIN;
   const learned = await evolve(workers, 'common', old || startGenome(gauss), old, old ? 0.3 : 0.5, GENERATIONS.common);
-  writeFileSync(BEST, JSON.stringify({ common: (await check(workers, 'common', learned, old, old)) ? learned : old }));
+  const better = await check(workers, 'common', learned, old, old);
+  writeFileSync(BEST, JSON.stringify({ common: better && keepsRules(learned) ? learned : old }));
 }
 
 // Each general continues from their own brain, or the common one, and keeps the result only if it beats that on unseen seeds
@@ -178,7 +193,7 @@ async function learnGeneral(workers, who) {
 function collect() {
   const common = read(BEST).common || null;
   const generals = Object.fromEntries(ALL_GENERALS.filter((who) => existsSync(generalFile(who))).map((who) => [who, read(generalFile(who))]).filter(([, genome]) => genome));
-  writeFileSync(WEIGHTS, `// Genomes found by train.mjs. A general without one uses the common brain, and a null common brain plays the hand written rules.\nexport const COMMON_BRAIN = ${JSON.stringify(common)};\nexport const GENERAL_BRAINS = ${JSON.stringify(generals)};\n`);
+  writeFileSync(WEIGHTS, weightsSource(common, generals));
   console.log('written', common ? 'common' : 'no common', Object.keys(generals).join(' '));
 }
 

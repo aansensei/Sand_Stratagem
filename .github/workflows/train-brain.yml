@@ -1,6 +1,7 @@
 name: Train squad brains
 
-# Each finished round commits better brains to the branch it ran on and starts the next round.
+# Each finished round commits the better brains, brings this branch and main level (which publishes the site)
+# and starts the next round. Brains that fail the tests are thrown away.
 # To stop the loop, set the repository variable TRAIN_LOOP to off, or disable this workflow.
 on:
   workflow_dispatch:
@@ -13,17 +14,6 @@ env:
   ROUND: ${{ github.run_number }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Timing limits are calibrated for a desktop, so shared runners skip them
-      - run: node --test --test-skip-pattern=performance
-
   common:
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -65,11 +55,14 @@ jobs:
     permissions:
       contents: write
       actions: write
+      pages: write
     needs: [common, general]
     if: ${{ !cancelled() && needs.common.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -79,14 +72,24 @@ jobs:
           merge-multiple: true
           path: js/ml
       - run: node js/ml/train.mjs collect
-      - name: Commit better brains under the name of the last author
+      # Timing limits are calibrated for a desktop, so shared runners skip them
+      - name: Keep this round's brains only if the tests still pass
+        run: git diff --quiet js/ml/weights.js || node --test --test-skip-pattern=performance || git checkout js/ml/weights.js
+      - name: Commit under the name of the last author and bring both branches level
         run: |
-          git diff --quiet js/ml/weights.js && exit 0
           git config user.name "$(git log -1 --format=%an)"
           git config user.email "$(git log -1 --format=%ae)"
-          git commit -m "Update squad brains from training round $ROUND" js/ml/weights.js
-          git pull --rebase
-          git push
+          git diff --quiet js/ml/weights.js || git commit -m "Update squad brains from training round $ROUND" js/ml/weights.js
+          git pull --no-rebase --no-edit origin "$GITHUB_REF_NAME"
+          git pull --no-rebase --no-edit origin main
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            git push origin HEAD:main
+            # A push made with the workflow token does not publish the site by itself
+            gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Start the next round
         if: ${{ vars.TRAIN_LOOP != 'off' }}
         run: gh workflow run train-brain.yml --ref "$GITHUB_REF_NAME"
