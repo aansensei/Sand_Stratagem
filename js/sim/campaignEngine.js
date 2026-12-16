@@ -17,9 +17,18 @@ import {
 import { BattleEngine } from './battleEngine.js';
 import { prepareReserveOptions, ReserveController } from './reserves.js';
 import { chooseDefenderPlan, targetUtility } from '../ai/commandUtility.js';
+import { BRAIN_SCALE, brainScore } from '../ml/squadBrain.js';
 
 const FOREST_SIGHT = 2.05;
 const SPOTTED_TICKS = 90;
+// An open camp is raided once Han comes this close to the flag, and stays raided until Han backs off further
+const CAMP_ALARM_RADIUS = 6;
+const CAMP_CLEAR_RADIUS = 8;
+// Defenders are sent until their strength is this many times the raiders', so one scout never empties the walls
+const DEFENSE_RATIO = 2;
+// Extra tiles a raider counts as away for each defender already on it, which spreads defenders along the raid
+const CROWDING_COST = 1.2;
+const DEFENSE_TICKS = 15;
 
 const living = (u) => u.alive && !u.routed;
 
@@ -334,6 +343,71 @@ export class CampaignEngine extends BattleEngine {
     return { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist: Math.hypot(e.x - u.x, e.y - u.y) };
   }
 
+  // Han squads standing in the camp: anywhere behind the walls, or close to the flag or hold point on open ground
+  _campIntruders(seen) {
+    if (this._campTick === this.tick) return this._campList;
+    this._campTick = this.tick;
+    const walled = this.stage.gates.length > 0;
+    const radius = this._campList?.length ? CAMP_CLEAR_RADIUS : CAMP_ALARM_RADIUS;
+    const spots = [this.stage.flagPos, this.objective.holdPoint].filter(Boolean);
+    this._campList = seen.filter((e) => !e.routed && (walled
+      ? e.x >= this._outerWallCol + 1
+      : spots.some((p) => Math.hypot(e.x - p.col - 0.5, e.y - p.row - 0.5) <= radius)));
+    return this._campList;
+  }
+
+  _assignDefenders(seen) {
+    if (this._defenseTick !== undefined && this.tick - this._defenseTick < DEFENSE_TICKS) return;
+    this._defenseTick = this.tick;
+    const previous = this._defenseOrders || new Map();
+    this._defenseOrders = new Map();
+    const intruders = this._campIntruders(seen);
+    if (!intruders.length) return;
+    const strength = (u) => UNIT_STATS[u.type].atk * (u.hp / u.maxHp);
+    let need = intruders.reduce((sum, e) => sum + strength(e), 0) * DEFENSE_RATIO;
+    const load = new Map();
+    const free = [];
+    for (const u of this._activeChu) {
+      if (!u.alive || u.routed || UNIT_STATS[u.type].isArtillery || (u.aiRole === 'GARRISON_ARCHER' && u._isOnWall)) continue;
+      let nearest = Infinity;
+      for (const e of intruders) nearest = Math.min(nearest, Math.hypot(e.x - u.x, e.y - u.y));
+      if (u.isCommander && nearest > 4.5) continue;
+      // Squads already answering the raid are picked first so the same ones stay on it
+      free.push({ u, nearest, rank: previous.has(u.id) ? nearest - 100 : nearest });
+    }
+    free.sort((a, b) => a.rank - b.rank || a.u.id - b.u.id);
+    for (const { u, nearest } of free) {
+      if (need <= 0 && nearest > 3) continue;
+      const own = this._compChu[u._cellIdx];
+      const ranged = UNIT_STATS[u.type].isRanged;
+      let best = null;
+      let bestCost = Infinity;
+      for (const e of intruders) {
+        if (!ranged && (own === -1 || this._compChu[e._cellIdx] !== own)) continue;
+        const cost = Math.hypot(e.x - u.x, e.y - u.y) + CROWDING_COST * (load.get(e.id) || 0);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = e;
+        }
+      }
+      if (!best) continue;
+      load.set(best.id, (load.get(best.id) || 0) + 1);
+      this._defenseOrders.set(u.id, best);
+      need -= strength(u);
+    }
+  }
+
+  // A defender sent against a raid drops its post, ambush or waiting order until the raid is over
+  _raidTarget(u, seen) {
+    this._assignDefenders(seen);
+    const foe = this._defenseOrders.get(u.id);
+    if (!foe || !foe.alive || foe.routed || foe.concealed) return null;
+    u.sallyTriggered = u.reserveTriggered = u.ambushSprung = true;
+    u._sortieState = 'IDLE';
+    u.withdrawal = null;
+    return this._unitTarget(u, foe);
+  }
+
   _selectDefenderTarget(u) {
     const decoy = this.stratagems.activeDecoy;
     if (decoy && Math.hypot(decoy.x - u.x, decoy.y - u.y) <= decoy.radius) {
@@ -343,6 +417,9 @@ export class CampaignEngine extends BattleEngine {
     this._ensureBuckets();
     const seen = this._seenHan || this._activeHan.filter((e) => !e.concealed);
     const nearUnit = (e, radius) => Math.hypot(e.x - u.x, e.y - u.y) <= radius;
+
+    const raid = this._raidTarget(u, seen);
+    if (raid) return raid;
 
     // Later commanders contest distant fords while early garrisons keep their simpler defense.
     const point = this.objective.holdPoint;
@@ -515,6 +592,7 @@ export class CampaignEngine extends BattleEngine {
           : breached || gateWeak
             ? Math.max(u.maxChase, 4.2)
             : Math.max(u.maxChase, 2.8);
+    const brain = this.brains[u.faction];
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (!isRanged) {
@@ -524,7 +602,7 @@ export class CampaignEngine extends BattleEngine {
       const dy = e.y - u.y;
       const distSq = dx * dx + dy * dy;
       if (bestScore > -Infinity && u.aiRole !== 'GARRISON_ARCHER') {
-        const maxBonus = 4.5 + counterWeight + 8;
+        const maxBonus = 4.5 + counterWeight + 8 + (brain ? BRAIN_SCALE : 0);
         const threshold = (maxBonus - bestScore) / 2.2;
         if (threshold > 0 && distSq >= threshold * threshold) continue;
       }
@@ -551,6 +629,7 @@ export class CampaignEngine extends BattleEngine {
       }
       if (u.aiRole === 'SALLY_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) score += 4.5;
       if (UNIT_STATS[u.type]?.isMounted && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM || UNIT_STATS[e.type]?.isArtillery)) score += 3.5;
+      if (brain && score + BRAIN_SCALE > bestScore) score += brainScore(brain, u, e, d);
       if (score > bestScore) {
         bestScore = score;
         best = { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist: d };

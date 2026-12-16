@@ -1,0 +1,73 @@
+name: Train squad brains
+
+on:
+  push:
+    branches: [train-brain]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test
+
+  common:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node js/ml/train.mjs common
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brain-common
+          path: js/ml/brain-best.json
+
+  general:
+    needs: common
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [han_xin, zhang_han, wei_bao, chen_yu, zang_tu, long_ju, xiang_yu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: brain-common
+          path: js/ml
+      - run: node js/ml/train.mjs general ${{ matrix.who }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brain-${{ matrix.who }}
+          path: js/ml/brain-${{ matrix.who }}.json
+
+  collect:
+    needs: [common, general]
+    if: ${{ !cancelled() && needs.common.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: brain-*
+          merge-multiple: true
+          path: js/ml
+      - run: node js/ml/train.mjs collect
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weights
+          path: js/ml/weights.js

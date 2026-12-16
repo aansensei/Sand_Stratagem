@@ -32,6 +32,8 @@ import { CommandSystem, ORDER_KINDS } from './commands.js';
 import { computeFormationSlots } from './formation.js';
 import { AmbushSystem } from './ambush.js';
 import { targetUtility } from '../ai/commandUtility.js';
+import { BRAIN_SCALE, brainScore } from '../ml/squadBrain.js';
+import { brainsFor } from '../ml/generals.js';
 
 const SALLY_OPEN_SEC = 3.2;
 const SALLY_COOLDOWN_SEC = 5.5;
@@ -104,6 +106,7 @@ export class BattleEngine {
     warPlans = [],
     watchMode = false,
     enemySelectedStratagems = undefined,
+    watchCommanders = null,
     listeners = {},
   }) {
     this.stage = {
@@ -160,6 +163,8 @@ export class BattleEngine {
       g.sallyOpenTimer = 0;
       g.sallyCooldown = 0;
     }
+    // Each side is led by its general's learned brain; training swaps them
+    this.brains = brainsFor(this.stage, watchCommanders);
     this.wallCol = this.stage.gates.length > 0 ? Math.min(...this.stage.gates.map((g) => g.col)) : 9;
 
     this.walls = new Map();
@@ -1374,6 +1379,17 @@ export class BattleEngine {
     }
   }
 
+  // How many squads have each squad as their foe, which the learned weights read as focus fire
+  _countAim() {
+    if (!this.brains[FACTIONS.HAN] && !this.brains[FACTIONS.CHU]) return;
+    for (const u of this.units) u._aimedBy = 0;
+    for (const u of this.units) {
+      if (!u.alive || u.routed || u._aimId == null) continue;
+      const foe = this._unitById.get(u._aimId);
+      if (foe) foe._aimedBy += 1;
+    }
+  }
+
   selectTarget(u) {
     this._ensureBuckets();
     const decoy = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN)?.activeDecoy;
@@ -1610,6 +1626,8 @@ export class BattleEngine {
     // Find best visible and reachable (for melee) enemy unit
     let bestEnemy = null;
     let bestScore = -Infinity;
+    const brain = this.brains[u.faction];
+    const reachCap = 14.0 + (brain ? BRAIN_SCALE : 0);
 
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -1624,7 +1642,7 @@ export class BattleEngine {
       const dy = e.y - u.y;
       const distSq = dx * dx + dy * dy;
       if (bestScore > -Infinity) {
-        const threshold = (14.0 - bestScore) / 2.2;
+        const threshold = (reachCap - bestScore) / 2.2;
         if (threshold > 0 && distSq >= threshold * threshold) continue;
       }
       const dist = Math.sqrt(distSq);
@@ -1656,6 +1674,8 @@ export class BattleEngine {
       if (u.faction === FACTIONS.HAN && e.isCommander) {
         score += 4.5;
       }
+      // The network is only asked when its opinion could still change the choice
+      if (brain && score + BRAIN_SCALE > bestScore) score += brainScore(brain, u, e, dist);
 
       if (score > bestScore) {
         bestScore = score;
@@ -3079,6 +3099,7 @@ export class BattleEngine {
     if (this._activeHan.some((u) => u.hitFlash > 0) || this._activeChu.some((u) => u.hitFlash > 0)) {
       this.addMomentum(1.4 * dt);
     }
+    this._countAim();
     this._ensureConnectivity();
     this.updateConcealment();
     this.ambushSystem.update();
@@ -3132,6 +3153,7 @@ export class BattleEngine {
       }
 
       const target = this.selectTarget(u);
+      u._aimId = target?.kind === 'UNIT' ? target.unit.id : null;
       if (!u.playerOrder && !u.tacticalOrder && !u.ambushWaiting) u.orderLabel = target?.kind === 'UNIT' ? 'FOCUS' : target ? 'ADVANCE' : 'HOLD';
       if (target?.kind === 'WAIT' || (u.holdFire && target?.kind !== 'REPOSITION')) {
         u.isMoving = false;
@@ -3167,8 +3189,9 @@ export class BattleEngine {
           u.attackTimer = stats.attackCooldown * this.getStaminaEffects(u).cooldownMult;
           didAttack = true;
         }
-        const footRangedRetreat = stats.isRanged && !stats.isArtillery && !u._isOnWall && u.playerOrder?.kind !== 'HOLD' && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 1.65 && u.attackTimer > 0.35;
-        if ((stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < 2.1) || footRangedRetreat) {
+        const brain = this.brains[u.faction];
+        const footRangedRetreat = stats.isRanged && !stats.isArtillery && !u._isOnWall && u.playerOrder?.kind !== 'HOLD' && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.footKite ?? 1.65) && u.attackTimer > 0.35;
+        if ((stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.horseKite ?? 2.1)) || footRangedRetreat) {
           this._stepHorseArcherKite(u, target, stats.kitesMelee ? moveSpeed : moveSpeed * 0.45, dt);
         } else {
           u.isMoving = false;
