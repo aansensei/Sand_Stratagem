@@ -47,7 +47,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.baoxie.brief",
     "playerGold": 1080,
     "playerProvisions": 691,
-    "enemyBudget": 2220,
+    "enemyBudget": 1320,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -113,7 +113,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chencang.brief",
     "playerGold": 1440,
     "playerProvisions": 920,
-    "enemyBudget": 1400,
+    "enemyBudget": 950,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE",
@@ -185,7 +185,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.yongcheng.brief",
     "playerGold": 1093,
     "playerProvisions": 700,
-    "enemyBudget": 1260,
+    "enemyBudget": 960,
     "allowedDoctrines": [
       "HAMMER_AND_ANVIL",
       "IRON_WALL"
@@ -257,7 +257,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.feiqiu.brief",
     "playerGold": 1256,
     "playerProvisions": 804,
-    "enemyBudget": 1340,
+    "enemyBudget": 680,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -331,7 +331,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.lishan_citadel.brief",
     "playerGold": 1620,
     "playerProvisions": 960,
-    "enemyBudget": 940,
+    "enemyBudget": 790,
     "allowedDoctrines": [
       "IRON_WALL",
       "HAMMER_AND_ANVIL"
@@ -773,7 +773,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.puzhou_fort.brief",
     "playerGold": 1920,
     "playerProvisions": 1120,
-    "enemyBudget": 2000,
+    "enemyBudget": 1440,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "KILL_ZONE"
@@ -877,7 +877,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jingxing.brief",
     "playerGold": 1645,
     "playerProvisions": 1053,
-    "enemyBudget": 1970,
+    "enemyBudget": 1370,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "KILL_ZONE",
@@ -1313,7 +1313,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.jicheng_keep.brief",
     "playerGold": 2120,
     "playerProvisions": 1240,
-    "enemyBudget": 3720,
+    "enemyBudget": 1610,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL",
@@ -2533,7 +2533,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaixia.brief",
     "playerGold": 2891,
     "playerProvisions": 1850,
-    "enemyBudget": 3800,
+    "enemyBudget": 2880,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "IRON_WALL",
