@@ -58,6 +58,7 @@ import { FxPool } from './render/fxPool.js';
 import { MenuScene } from './render/menuScene.js';
 import { ResultScene, formatDuration } from './ui/resultScene.js';
 import { soundEngine } from './audio/soundEngine.js';
+import { bindUiAudio } from './audio/uiAudio.js';
 import { iconSvg } from './render/icons.js';
 import { BattleHud } from './ui/battleHud.js';
 import { BoardView } from './ui/boardView.js';
@@ -100,7 +101,7 @@ const $ = (id) => document.getElementById(id);
 const coarsePointer = () => window.matchMedia('(pointer: coarse)').matches;
 
 function loadSettings() {
-  const settings = { volume: 80, quality: 'high' };
+  const settings = { volume: 80, musicVolume: 65, quality: 'high' };
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {});
   } catch {
@@ -256,6 +257,8 @@ export class WarTableApp {
     this.simpleSetup = new SimpleSetup(this);
 
     soundEngine.setVolume(this.settings.volume / 100);
+    soundEngine.setMusicVolume(this.settings.musicVolume / 100);
+    bindUiAudio();
     this.board.setQuality(this.settings.quality);
 
     i18n.onChange(() => this._translate());
@@ -270,6 +273,8 @@ export class WarTableApp {
   show(name) {
     const previous = this.screen;
     this.screen = name;
+    if (previous && previous !== name) soundEngine.play('ui.transition');
+    soundEngine.setScene(name);
     if (name === 'custom') {
       if (!this.warBoardParent) this.warBoardParent = this.boardStage.parentElement;
       $('custom-board-slot').append(this.boardStage);
@@ -338,6 +343,7 @@ export class WarTableApp {
   }
 
   _leaveWar(screen) {
+    soundEngine.leaveBattle();
     this.engine = null;
     this.activeStratagem = null;
     this.lastResult = null;
@@ -363,6 +369,7 @@ export class WarTableApp {
   }
 
   _openPause() {
+    soundEngine.play('order.pause');
     this.battlePaused = true;
     this._updateBattleUI();
     this.pauseDialog.showModal();
@@ -370,6 +377,7 @@ export class WarTableApp {
   }
 
   _resume() {
+    soundEngine.play('order.resume');
     this.pauseDialog.close();
     this.battlePaused = false;
     this._updateBattleUI();
@@ -436,7 +444,13 @@ export class WarTableApp {
       saveSettings(this.settings);
       this._syncSettings();
     });
-    $('range-volume').addEventListener('change', () => soundEngine.playWarDrum(1));
+    $('range-volume').addEventListener('change', () => soundEngine.play('order.select'));
+    $('range-music').addEventListener('input', (e) => {
+      this.settings.musicVolume = Number(e.target.value);
+      soundEngine.setMusicVolume(this.settings.musicVolume / 100);
+      saveSettings(this.settings);
+      this._syncSettings();
+    });
 
     $('btn-watch-replay').addEventListener('click', () => {
       if (!this.lastReplayInputs) return;
@@ -585,7 +599,7 @@ export class WarTableApp {
       this._reconcileDeploymentsWithRoster();
       if (!this.hanDeployments.length) this._autoDeployHan();
       this._setState(GAME_STATES.DEPLOYMENT);
-      soundEngine.playWarDrum(0.95);
+      soundEngine.play('order.deploy.confirm');
     });
 
     $('btn-auto-deploy').addEventListener('click', () => {
@@ -595,6 +609,7 @@ export class WarTableApp {
     $('btn-clear-deploy').addEventListener('click', () => {
       this.hanDeployments = [];
       this.selectedUnitId = null;
+      soundEngine.play('order.deploy.remove');
       this._updateDeploymentUI();
     });
     $('btn-take-back').addEventListener('click', () => {
@@ -609,6 +624,7 @@ export class WarTableApp {
     for (const [id, speed] of [['btn-speed-05x', 0.5], ['btn-speed-1x', 1], ['btn-speed-2x', 2], ['btn-speed-4x', 4]]) {
       $(id).addEventListener('click', () => {
         this.battleSpeed = speed;
+        soundEngine.play('order.speed', { pitch: 0.85 + speed * 0.1 });
         this.battlePaused = false;
         this._updateBattleUI();
       });
@@ -629,6 +645,7 @@ export class WarTableApp {
 
   _togglePause() {
     this.battlePaused = !this.battlePaused;
+    soundEngine.play(this.battlePaused ? 'order.pause' : 'order.resume');
     this._updateBattleUI();
   }
 
@@ -902,7 +919,7 @@ export class WarTableApp {
               this.selectedBattleIds.add(u.id);
             }
           }
-          soundEngine.playTokenPlace();
+          soundEngine.play(this.selectedBattleIds.size > 1 ? 'order.select.group' : 'order.select');
         }
         this._updateBattleUI();
         return;
@@ -953,7 +970,7 @@ export class WarTableApp {
       const exactSel = ofType.length > 0 && ofType.every((u) => this.selectedBattleIds.has(u.id)) && this.selectedBattleIds.size === ofType.length;
       this.selectedBattleIds = exactSel ? new Set() : new Set(ofType.map((u) => u.id));
     }
-    soundEngine.playTokenPlace();
+    soundEngine.play(this.selectedBattleIds.size > 1 ? 'order.select.group' : 'order.select');
     this._updateBattleUI();
   }
 
@@ -1062,6 +1079,7 @@ export class WarTableApp {
   }
 
   _selectColumn(id) {
+    soundEngine.play('order.select.group');
     this.selectedColumn = id;
     const column = this.state === GAME_STATES.BATTLE ? this.engine?.commandSystem.column(id) : this.warPlanDraft?.columns.find((c) => c.id === id);
     if (column && this.state === GAME_STATES.BATTLE) this.selectedBattleIds = new Set(column.unitIds);
@@ -1079,6 +1097,7 @@ export class WarTableApp {
     this.selectionBox = null;
     const list = this.state === GAME_STATES.DEPLOYMENT ? this.hanDeployments : this.engine?.units || [];
     const ids = list.filter((u) => u.faction === FACTIONS.HAN && u.alive !== false && !u.fled && u.x >= Math.min(a.x, b.x) && u.x <= Math.max(a.x, b.x) && u.y >= Math.min(a.y, b.y) && u.y <= Math.max(a.y, b.y)).map((u) => u.id);
+    if (ids.length) soundEngine.play(ids.length > 1 ? 'order.select.group' : 'order.select');
     if (this.state === GAME_STATES.DEPLOYMENT) this._assignColumn(ids);
     else { this.selectedBattleIds = new Set(ids); this._updateBattleUI(); }
   }
@@ -1293,7 +1312,10 @@ export class WarTableApp {
   }
 
   _openBriefing(id) {
-    if (!isUnlocked(this.progress, id)) return;
+    if (!isUnlocked(this.progress, id)) { soundEngine.play('ui.campaign.locked'); return; }
+    const chapter = CAMPAIGN_STAGES[stageIndex(id)]?.campaign?.chapter;
+    if (chapter !== this.audioChapter) { soundEngine.play('ui.campaign.chapter'); this.audioChapter = chapter; }
+    soundEngine.play('ui.campaign.battle');
     this.pendingStage = id;
     this._fillBriefing();
     this.briefingDialog.showModal();
@@ -1316,6 +1338,9 @@ export class WarTableApp {
     document.querySelectorAll('[data-quality]').forEach((btn) => btn.classList.toggle('on', btn.dataset.quality === this.settings.quality));
     $('range-volume').value = this.settings.volume;
     $('range-volume').setAttribute('aria-label', t('settings.volume'));
+    $('range-music').value = this.settings.musicVolume;
+    $('range-music').setAttribute('aria-label', t('settings.music'));
+    $('music-value').textContent = this.settings.musicVolume + '%';
     $('volume-value').textContent = `${this.settings.volume}%`;
   }
 
@@ -1775,6 +1800,8 @@ export class WarTableApp {
   }
 
   _useFormation(kind) {
+    const pitch = 0.83 + [...String(kind)].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 7 * 0.055;
+    soundEngine.play('order.formation', { pitch });
     this.formation = kind;
     const reserved = this._reservedTypeCounts();
     const units = UNIT_ORDER.flatMap((type) => Array.from({ length: Math.max(0, this.recruited[type] - reserved[type]) }, () => this._createHanUnit(type, 0, 0)));
@@ -1871,6 +1898,7 @@ export class WarTableApp {
   }
 
   _setState(nextState) {
+    if (nextState !== GAME_STATES.BATTLE) soundEngine.leaveBattle();
     this.state = nextState;
     document.querySelector('.war-screen')?.setAttribute('data-phase', nextState);
     this.simpleSetup?.resetWar();
@@ -2085,7 +2113,7 @@ export class WarTableApp {
   }
 
   _placeReserveAt(col, row) {
-    if (!this._isValidHanDeployTile(col, row)) return false;
+    if (!this._isValidHanDeployTile(col, row)) { soundEngine.play('order.invalid'); return false; }
     const reserves = this._getReserveCounts();
     let type = this.selectedReserveType;
     if (!type || reserves[type] <= 0) type = UNIT_ORDER.find((uType) => reserves[uType] > 0);
@@ -2093,7 +2121,7 @@ export class WarTableApp {
 
     const unit = this._createHanUnit(type, col, row);
     this.hanDeployments.push(unit);
-    soundEngine.playTokenPlace();
+    soundEngine.play('order.deploy.place');
     if (unit.deathGround) this.fx.spawnCallout('callout.death_ground', unit.x, unit.y - 0.35, PALETTE.deathGroundGlow);
     if (reserves[type] === 1) {
       this.selectedReserveType = UNIT_ORDER.find((uType) => uType !== type && reserves[uType] > 0) || type;
@@ -2108,7 +2136,7 @@ export class WarTableApp {
     const removed = this.hanDeployments.splice(idx, 1)[0];
     this.selectedReserveType = removed.type;
     this.selectedUnitId = null;
-    soundEngine.playTokenPlace();
+    soundEngine.play('order.deploy.remove');
     this._updateDeploymentUI();
     return true;
   }
@@ -2326,9 +2354,10 @@ export class WarTableApp {
   _issueSelectedOrder(order) {
     if (!this.engine || this.engine.finished || this.replayMode || this.watchMode || this.selectedBattleIds.size === 0) return;
     if (this.engine.issueOrder([...this.selectedBattleIds], order)) {
-      soundEngine.playTokenPlace();
+      const cue = order.width ? 'order.formation' : ['MOVE','FALL_BACK'].includes(order.kind) ? 'order.move' : order.kind === 'HOLD' ? 'order.stance' : 'order.attack';
+      soundEngine.play(cue, { intensity: Math.min(1, 0.35 + this.selectedBattleIds.size / 30) });
       this._updateBattleUI();
-    }
+    } else soundEngine.play('order.invalid');
   }
 
   _launchBattle(replayInputs = null) {
@@ -2362,64 +2391,81 @@ export class WarTableApp {
       listeners: {
         arrow: ({ fromX, fromY, toX, toY, faction }) => {
           this.fx.spawnArrow(fromX, fromY, toX, toY, faction);
-          soundEngine.playBowTwang();
+          soundEngine.playArrow({ x: fromX, y: fromY, intensity: 0.5, distance: Math.min(1, Math.hypot(toX-fromX,toY-fromY)/12) });
         },
-        hit: ({ defender, isRanged, isCounter }) => {
+        hit: ({ attacker, defender, isRanged, isCounter }) => {
           const color = defender.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary;
           this.fx.spawnInkSplatter(defender.x, defender.y, color, isRanged ? 5 : 8);
           if (isCounter) this.fx.spawnCounterMark(defender.x, defender.y);
-          if (!isRanged) soundEngine.playClash();
+          const type = attacker?.type;
+          const targetType = defender.type;
+          const cue = isRanged ? (targetType === UNIT_TYPES.HEAVY_SHIELD ? 'battle.arrow.hit.shield' : !targetType || targetType === UNIT_TYPES.SIEGE_TOWER || targetType === UNIT_TYPES.SIEGE_RAM ? 'battle.arrow.hit.wood' : 'battle.arrow.hit.flesh') :
+            isCounter && (type === UNIT_TYPES.SPEARMEN || targetType === UNIT_TYPES.SPEARMEN) ? 'battle.melee.brace' : type === UNIT_TYPES.SPEARMEN ? 'battle.melee.spear' : type === UNIT_TYPES.CAVALRY ? 'battle.melee.charge' : type === UNIT_TYPES.SHOCK_SWORDS ? 'battle.melee.flurry' : targetType === UNIT_TYPES.HEAVY_SHIELD ? 'battle.melee.shield' : 'battle.melee.sword';
+          soundEngine.play(cue, {x:defender.x,y:defender.y});
         },
         gateHit: ({ gate }) => {
           this.fx.spawnSmoke(gate.col + 0.5, gate.row + 0.5, 4, true);
-          soundEngine.playWarDrum(0.85);
+          soundEngine.play('siege.ram.gate',{x:gate.col+.5,y:gate.row+.5});
         },
         gateBreach: ({ gate }) => {
           this.fx.triggerShake(8, 0.42);
           this.fx.spawnSmoke(gate.col + 0.5, gate.row + 0.5, 16, true);
           this.fx.spawnInkSplatter(gate.col + 0.5, gate.row + 0.5, '#3b2416', 14);
-          soundEngine.playGateBreach();
+          soundEngine.playGateBreach({x:gate.col+.5,y:gate.row+.5});
         },
         rout: ({ unit }) => {
           if (unit) this.fx.spawnScar(unit.x, unit.y, 'fallen', unit.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary, 0.26);
-          soundEngine.playGong();
+          soundEngine.play('battle.rout',unit || {});
         },
         death: ({ unit }) => {
           if (unit) this.fx.spawnScar(unit.x, unit.y, 'fallen', unit.faction === FACTIONS.CHU ? PALETTE.chuPrimary : PALETTE.hanPrimary, 0.28);
+          soundEngine.play(unit?.type === UNIT_TYPES.GENERAL ? 'battle.commander.fall' : 'battle.death',unit || {});
         },
+        rally: ({ unit }) => soundEngine.play('battle.rally',unit || {}),
         callout: ({ key, x, y, color }) => {
           this.fx.spawnCallout(key, x, y, color);
+          soundEngine.play('battle.callout',{x,y,intensity:.3});
         },
         banner: ({ key, faction, kind }) => {
           this._showBanner(key, faction);
           if (kind === 'RESERVE') soundEngine.playHorn();
         },
         weatherWarning: ({ kind, col, row }) => {
+          const pitch = {RAIN:1.15,FLOOD:.8,ROCKSLIDE:.9,FOREST_FIRE:1.05,MUD:.95}[kind] || 1;
+          soundEngine.play('battle.weather.warning',{x:col+.5,y:row+.5,pitch});
           this._showBanner(`weather.warning.${kind}`);
           this.fx.spawnCallout(`weather.${kind}`, col + 0.5, row + 0.5, GOLD);
         },
-        weatherStart: () => { this.board.cacheState = ''; },
+        weatherStart: ({ kind, col, row }) => {
+          this.board.cacheState = '';
+          const cue = {RAIN:'battle.weather.rain', FLOOD:'siege.flood', ROCKSLIDE:'battle.weather.rockslide', FOREST_FIRE:'battle.weather.fire', MUD:'battle.weather.mud'}[kind];
+          soundEngine.play(cue,{x:col+.5,y:row+.5});
+          if (kind === 'RAIN') soundEngine.play('battle.weather.thunder',{x:col+.5,y:row+.5,intensity:.55});
+        },
         reserveWarning: ({ faction, col, row }) => {
           this._showBanner(faction === FACTIONS.HAN ? 'reserve.warning.han' : 'reserve.warning.chu');
           this.fx.spawnCallout('callout.reinforce', col + 0.5, row + 0.5, faction === FACTIONS.HAN ? HAN : CHU);
+          this.audioReservePosition = {x:col+.5,y:row+.5};
+          soundEngine.play('battle.reserve.warning',this.audioReservePosition);
         },
         phaseChange: ({ phase }) => {
           soundEngine.playPhaseTransition(phase);
         },
         stratagem: ({ id, x, y }) => {
           if (id === 'DECOY') this.fx.spawnSmoke(x, y, 14, false);
-          soundEngine.playStratagem(id);
+          soundEngine.playStratagem(id,{x,y});
         },
         flood: ({ tiles }) => {
           for (const { col, row } of tiles) this.fx.spawnSmoke(col + 0.5, row + 0.5, 3, false);
           this.fx.triggerShake(9, 0.5);
+          soundEngine.play('siege.flood',{x:tiles[0]?.col+.5,y:tiles[0]?.row+.5});
         },
-        stoneLaunch: () => {
-          soundEngine.playArtilleryLaunch();
+        stoneLaunch: ({fromX,fromY}) => {
+          soundEngine.playArtilleryLaunch({x:fromX,y:fromY});
         },
         greatBolt: ({ fromX, fromY, toX, toY, faction }) => {
           this.fx.spawnGreatBolt(fromX, fromY, toX, toY, faction);
-          soundEngine.playBowTwang();
+          soundEngine.play('siege.greatbolt',{x:fromX,y:fromY});
         },
         artilleryImpact: ({ x, y, radius }) => {
           this.fx.triggerShake(4.8, 0.28);
@@ -2427,25 +2473,31 @@ export class WarTableApp {
           this.fx.spawnInkSplatter(x, y, '#4a3f37', 12);
           this.fx.spawnScar(x, y, 'crater', '#2e2620', 0.42);
           this.fx.spawnImpactRing(x, y, radius || 1.2, PALETTE.chuAccent);
-          soundEngine.playArtilleryImpact();
+          soundEngine.playArtilleryImpact({x,y});
         },
+        wallHit: ({wall}) => soundEngine.play('siege.wall.hit',{x:wall.col+.5,y:wall.row+.5}),
         wallCollapse: ({ col, row }) => {
           this.fx.triggerShake(9.5, 0.48);
           this.fx.spawnSmoke(col + 0.5, row + 0.5, 18, false);
           this.fx.spawnInkSplatter(col + 0.5, row + 0.5, '#6b6055', 16);
           this.fx.spawnScar(col + 0.5, row + 0.5, 'crater', '#453d36', 0.48);
-          soundEngine.playArtilleryImpact();
+          soundEngine.play('siege.wall.collapse',{x:col+.5,y:row+.5});
         },
         wallDefenseDrop: ({ x, y }) => {
           this.fx.spawnSmoke(x, y, 8, true);
           this.fx.spawnImpactRing(x, y, 0.9, '#d96b27');
+          soundEngine.play('siege.wall.defense',{x,y});
         },
         ladderPlanted: ({ ladder }) => {
           this.fx.spawnSmoke(ladder.col + 0.5, ladder.row + 0.5, 4, false);
+          soundEngine.play('siege.ladder.plant',{x:ladder.col+.5,y:ladder.row+.5});
         },
+        ladderPushed: ({ladder}) => soundEngine.play('siege.ladder.push',{x:ladder.col+.5,y:ladder.row+.5}),
+        moatBridged: ({col,row}) => soundEngine.play('siege.moat.bridge',{x:col+.5,y:row+.5}),
         towerDocked: ({ col, row }) => {
           this.fx.triggerShake(4, 0.22);
           this.fx.spawnSmoke(col + 0.5, row + 0.5, 6, false);
+          soundEngine.play('siege.tower.dock',{x:col+.5,y:row+.5});
         },
         battleEnd: (summary) => {
           this.lastResult = summary;
@@ -2458,7 +2510,7 @@ export class WarTableApp {
           this.state = GAME_STATES.RESULT;
           this._syncHeader();
           $('targeting-banner').classList.add('hidden');
-          soundEngine.playGong();
+          soundEngine.endBattle();
           setTimeout(() => {
             if (this.lastResult !== summary) return;
             if (this.pauseDialog.open) this.pauseDialog.close();
@@ -2470,9 +2522,9 @@ export class WarTableApp {
       },
     });
 
-    soundEngine.playWarDrum(1.2);
-    setTimeout(() => soundEngine.playWarDrum(1.0), 160);
     this.show('war');
+    soundEngine.setSeed(this.seed);
+    soundEngine.startBattle(this.engine.phase);
     this.board.stage = this.engine.stage;
     this.board.cacheState = '';
     this._setState(GAME_STATES.BATTLE);
@@ -2489,7 +2541,11 @@ export class WarTableApp {
       scouted: this.scouted,
       provisionsLeft: this._getRemainingProvisions(),
     });
-    if (summary.winner === FACTIONS.HAN) recordVictory(this.progress, this.stage, summary, this.lastSeals);
+    if (summary.winner === FACTIONS.HAN) {
+      const firstWin = !this.progress.records[this.stage.id]?.cleared;
+      recordVictory(this.progress, this.stage, summary, this.lastSeals);
+      if (firstWin) soundEngine.play('ui.campaign.unlock');
+    }
   }
 
   _onStratagemClick(id) {
@@ -2718,6 +2774,7 @@ export class WarTableApp {
   _showBanner(key, faction = null) {
     const el = $('battle-banner');
     if (!el) return;
+    if (key !== this._bannerKey) soundEngine.play(/reason|error|invalid|failed/.test(key) ? 'order.invalid' : 'ui.notice');
     this._bannerKey = key;
     this._bannerFaction = faction;
     el.textContent = t(key);
@@ -2740,6 +2797,10 @@ export class WarTableApp {
     this.time += rawDt;
 
     const onTable = this.screen === 'war' && !this.confirmDialog.open && !this.pauseDialog.open;
+    if (onTable) {
+      const bounds = this.board.getViewportGridBounds();
+      if (bounds) soundEngine.setView((bounds.minX+bounds.maxX)/2,(bounds.minY+bounds.maxY)/2,bounds.maxX-bounds.minX,bounds.maxY-bounds.minY);
+    }
     if (onTable && this.state === GAME_STATES.BATTLE && this.engine && !this.engine.finished && !this.battlePaused) {
       const simDelta = rawDt * this.battleSpeed;
       this.simAccumulator = Math.min(this.simAccumulator + simDelta, SIM_FIXED_DT * MAX_SIM_STEPS_PER_FRAME);
@@ -2755,7 +2816,17 @@ export class WarTableApp {
         }
       }
       const activeClash = this.engine.units.some((u) => u.alive && u.hitFlash > 0);
-      if (activeClash) soundEngine.tickBattlePulse(rawDt, 0.8, this.engine.phase);
+      let mounted=0, engineers=0, towers=0, ranks=0;
+      for (const u of this.engine.units) if (u.alive && !u.routed) {
+        if (UNIT_STATS[u.type]?.isMounted) mounted++;
+        if (u.type === UNIT_TYPES.ENGINEER) engineers++;
+        if (u.type === UNIT_TYPES.SIEGE_TOWER) towers++;
+        if (!UNIT_STATS[u.type]?.isMounted && u.type !== UNIT_TYPES.SIEGE_TOWER) ranks++;
+      }
+      const weather = this.engine.weather?.active || [];
+      soundEngine.tickBattlePulse(rawDt, activeClash ? .8 : .12, this.engine.phase, {
+        mounted,engineers,towers,ranks,rain:weather.some(e=>e.kind==='RAIN'),fire:Boolean(this.engine.stratagems.fireZones?.length || this.engine.enemyStratagems?.fireZones?.length || this.engine.activeFires?.length || weather.some(e=>e.kind==='FOREST_FIRE'))
+      });
       this._updateBattleUI();
     } else if (onTable && !this.battlePaused) {
       this.fx.update(rawDt);
