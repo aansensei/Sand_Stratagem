@@ -284,7 +284,7 @@ function paintLayers(width, height, density, timeOfDay) {
 
   const line = ground + c * 0.88;
   const tentX = fx - c * (portrait ? 1.04 : 1.62);
-  const tentY = line + c * (portrait ? 0.3 : 0.22);
+  const tentY = line + c * (portrait ? 0.3 : 0.08);
   const scaffoldX = fx + c * (portrait ? 1.02 : 1.18);
   const scaffoldY = line - c * 0.04;
   const campFire1 = [tentX + c * 0.52, tentY + c * 0.34];
@@ -293,8 +293,8 @@ function paintLayers(width, height, density, timeOfDay) {
   const gateBrazier = [fx - c * 0.46, ground + c * 0.46];
 
   const hanBanners = [
-    [tentX - c * 0.52, tentY + c * 0.28, c * 0.84],
-    [fx - c * (portrait ? 1.55 : 2.54), line + c * 0.16, c * 0.78],
+    [tentX - c * 0.82, tentY + c * 0.3, c * 0.46],
+    [fx - c * (portrait ? 1.55 : 2.95), line + c * 0.16, c * 0.42],
   ];
 
   const fore = layer('fore', (g) => {

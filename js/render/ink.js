@@ -758,8 +758,8 @@ export function commandTent(g, x, y, c, faction = HAN) {
   brush(g, [[x + c * 0.72, y + c * 0.06], [x + c * 0.96, y + c * 0.34]], 1, { alpha: 0.48, dry: 0.2, taper: 0 });
 
   // Lower linen walls and peaked pavilion canopy.
-  wash(g, [[x - c * 0.68, y + c * 0.04], [x + c * 0.68, y + c * 0.04], [x + c * 0.74, y + c * 0.34], [x - c * 0.74, y + c * 0.34]], '210,196,168', 0.96, 6, 0.04);
-  wash(g, [[x - c * 0.78, y + c * 0.06], [x - c * 0.24, y - c * 0.28], [x + c * 0.24, y - c * 0.28], [x + c * 0.78, y + c * 0.06]], '224,212,186', 0.98, 7, 0.05);
+  wash(g, [[x - c * 0.68, y + c * 0.04], [x + c * 0.68, y + c * 0.04], [x + c * 0.74, y + c * 0.34], [x - c * 0.74, y + c * 0.34]], '128,114,92', 0.97, 6, 0.04);
+  wash(g, [[x - c * 0.78, y + c * 0.06], [x - c * 0.24, y - c * 0.28], [x + c * 0.24, y - c * 0.28], [x + c * 0.78, y + c * 0.06]], '152,138,114', 0.97, 7, 0.05);
   // Faction teal eaves trim along the canopy edge.
   wash(g, [[x - c * 0.76, y + c * 0.02], [x + c * 0.76, y + c * 0.02], [x + c * 0.74, y + c * 0.1], [x - c * 0.74, y + c * 0.1]], faction, 0.88, 5, 0.04);
   // Draped dark doorway flap.
