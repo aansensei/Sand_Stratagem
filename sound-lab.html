@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sand Stratagem Sound Lab</title>
+<style>
+:root{color-scheme:light;background:#e9dfca;color:#211e19;font-family:Georgia,serif}
+body{max-width:1120px;margin:auto;padding:26px} h1{font-size:2rem;margin:.3em 0} h2{border-bottom:1px solid #887d65;padding-bottom:8px;text-transform:capitalize}
+.controls{position:sticky;top:0;background:#f3ead6;padding:14px;border:1px solid #887d65;z-index:2;display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+button{background:#ede3cd;color:#211e19;border:1px solid #81715a;border-radius:2px;padding:9px 13px;cursor:pointer;font:inherit}button:hover{background:#ddd0b4}button:focus-visible{outline:2px solid #993b2c}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}.card{border:1px solid #ae9f81;background:#f1e8d5;padding:12px}
+.card button{width:100%;text-align:left}.meta{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#50483a}
+label{display:flex;align-items:center;gap:6px}input[type=range]{max-width:120px}#status{color:#7f3026}
+@media(max-width:520px){body{padding:12px}.controls{position:static}.cards{grid-template-columns:1fr}}
+</style></head><body><h1>Sound Lab</h1><p>Original procedural sound of Sand Stratagem. Select a cue to unlock audio.</p>
+<div class="controls"><button id="stop">Stop all</button><button id="measure">Measure selected cue</button><label>Intensity <input id="intensity" type="range" min="0" max="1" step=".05" value=".65"></label>
+<label>Distance <input id="distance" type="range" min="0" max="1" step=".05" value="0"></label>
+<label>Pan <input id="pan" type="range" min="-1" max="1" step=".05" value="0"></label>
+<label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".8"></label>
+<label>Music <input id="music" type="range" min="0" max="1" step=".05" value=".65"></label>
+<label>Filter <input id="search" type="search" placeholder="Cue name or id"></label><span id="status" role="status"></span></div>
+<main id="catalog"></main>
+<script type="module">
+import {SoundEngine,soundEngine as lab} from './js/audio/soundEngine.js';
+lab.setScene('result');
+const $=id=>document.getElementById(id), value=id=>Number($(id).value);
+let selected=null;
+$('measure').onclick=async()=>{
+  if(!selected){$('status').textContent='Select a cue first';return;}
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(!Offline){$('status').textContent='Offline Web Audio unavailable';return;}
+  const duration=selected.loop?5:Math.max(.5,selected.durationMs/1000+.35);
+  try{
+    const ctx=new Offline(2,Math.ceil(22050*duration),22050);
+    const meter=new SoundEngine({contextFactory:()=>ctx,bindGestures:false});
+    meter.setScene('result');meter.unlock();clearInterval(meter.scheduler);
+    const voice=meter.play(selected.id,{intensity:value('intensity'),distance:value('distance'),pan:value('pan')});
+    if(voice?.schedule)for(let i=0;i<duration;i+=.08)voice.schedule(i);
+    const b=await ctx.startRendering();let peak=0,squares=0,count=0;
+    for(let c=0;c<b.numberOfChannels;c++)for(const x of b.getChannelData(c)){peak=Math.max(peak,Math.abs(x));squares+=x*x;count++;}
+    $('status').textContent=selected.id+' | peak '+peak.toFixed(4)+' | RMS '+Math.sqrt(squares/count).toFixed(4);
+  }catch(e){$('status').textContent='Offline render failed: '+e.message;}
+};
+$('stop').onclick=()=>{lab.stopAll();$('status').textContent='Stopped';};
+$('volume').oninput=()=>lab.setVolume(value('volume'));
+$('music').oninput=()=>lab.setMusicVolume(value('music'));
+$('search').oninput=()=>{const query=$('search').value.toLowerCase();for(const card of document.querySelectorAll('.card'))card.hidden=!card.dataset.search.includes(query);};
+const groups=new Map();
+for(const cue of lab.listCues()){
+  if(!groups.has(cue.category)){
+    const section=document.createElement('section'),h=document.createElement('h2'),grid=document.createElement('div');
+    h.textContent=cue.category;grid.className='cards';section.append(h,grid);$('catalog').append(section);groups.set(cue.category,grid);
+  }
+  const card=document.createElement('article');card.className='card';card.dataset.search=[cue.id,cue.name.en,cue.name.vi].join(' ').toLowerCase();
+  const btn=document.createElement('button');btn.textContent=cue.name.en+' / '+cue.name.vi+(cue.loop?' (loop)':'');
+  btn.onclick=()=>{
+    selected=cue;
+    if(!lab.unlock()){$('status').textContent='Web Audio unavailable or muted';return;}
+    if(cue.loop&&lab.loops.has(cue.id)){lab.stop(cue.id);$('status').textContent='Stopping '+cue.id;return;}
+    if(cue.bus==='music')for(const [id] of lab.loops)if(lab.describe(id)?.bus==='music')lab.stop(id);
+    lab.play(cue.id,{intensity:value('intensity'),distance:value('distance'),pan:value('pan')});
+    $('status').textContent=cue.id;
+  };
+  const meta=document.createElement('pre');meta.className='meta';meta.textContent=JSON.stringify(cue,null,2);
+  card.append(btn,meta);groups.get(cue.category).append(card);
+}
+</script></body></html>

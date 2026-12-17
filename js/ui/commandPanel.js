@@ -1,3 +1,4 @@
+import { soundEngine } from '../audio/soundEngine.js';
 // Editable war plans and large column controls share the same plan objects as the simulation.
 import { t, i18n } from '../core/i18n.js';
 import { ORDER_KINDS, STANCES, TRIGGERS, TARGET_KINDS } from '../sim/commands.js';
@@ -8,7 +9,7 @@ function node(tag, text = '', className = '') {
 function select(values, prefix, value, change) {
   const el = node('select');
   for (const id of values) { const opt = node('option', t(`${prefix}.${id}`)); opt.value = id; el.append(opt); }
-  el.value = value; el.addEventListener('change', () => change(el.value)); return el;
+  el.value = value; el.addEventListener('change', () => { soundEngine.play(prefix === 'stance' ? 'order.stance' : 'ui.tab'); change(el.value); }); return el;
 }
 function button(label, action) {
   const el = node('button', t(label), 'ink-btn'); el.type = 'button'; el.addEventListener('click', action); return el;

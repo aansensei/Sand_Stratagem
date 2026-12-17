@@ -28,10 +28,20 @@
       <feTurbulence type="fractalNoise" baseFrequency="0.045 0.08" numOctaves="3" seed="11" result="noise"/>
       <feDisplacementMap in="SourceGraphic" in2="noise" scale="4.8" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
+    <filter id="ink-carve" x="-6%" y="-14%" width="112%" height="128%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.038 0.068" numOctaves="3" seed="19" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="2.2" xChannelSelector="R" yChannelSelector="G" result="carved"/>
+      <feGaussianBlur in="carved" stdDeviation="0.45" result="pool"/>
+      <feMerge>
+        <feMergeNode in="pool"/>
+        <feMergeNode in="carved"/>
+      </feMerge>
+    </filter>
     <symbol id="brush" viewBox="0 0 500 30" preserveAspectRatio="none">
       <g fill="#141110" filter="url(#rough)">
-        <path d="M6 17 C10 9 26 8 44 11 C150 17 300 9 430 12 C452 12 470 13 496 11 C468 17 440 18 408 18 C290 17 160 24 50 21 C28 22 10 22 6 17 Z"/>
-        <path d="M300 21 C360 19 420 21 470 18 L468 20 C420 24 360 22 300 23 Z" opacity=".55"/>
+        <path d="M5 17 C12 8 28 8 48 11 C154 16 296 8 426 12 C450 12 472 13 496 11 C468 17 440 19 406 19 C288 18 162 24 52 21 C28 22 10 22 5 17 Z"/>
+        <path d="M295 21 C358 19 422 21 474 17 L470 20 C422 25 360 22 295 23 Z" opacity=".52"/>
+        <path d="M398 11 C432 10 462 9 492 8 L486 11 C456 12 426 13 398 12 Z" opacity=".38"/>
       </g>
     </symbol>
     <symbol id="seal" viewBox="0 0 32 32">
@@ -40,9 +50,20 @@
         <path d="M8 9 H23 V13 H12 V24 H8 Z M24 24 H16 V17 H20 V20 H24 Z" fill="#e9dfc9"/>
       </g>
     </symbol>
+    <symbol id="brand-seal" viewBox="0 0 48 48">
+      <g filter="url(#rough)">
+        <path d="M5 6 C16 4.5 32 4.5 43 6 C44.5 17 44 32 42.5 42.5 C31 44 16 43.5 5.5 42.5 C4 31 4.5 17 5 6 Z" fill="#b83025"/>
+        <path d="M9 10 H39 V38 H9 Z" fill="none" stroke="#e9dfc9" stroke-width="2.2"/>
+        <path d="M14 15 H34 V19 H26 V33 H22 V19 H14 Z" fill="#e9dfc9"/>
+        <path d="M14 23 H19 V33 H14 Z M29 23 H34 V33 H29 Z" fill="#e9dfc9"/>
+        <path d="M13 27 H35" stroke="#b83025" stroke-width="2"/>
+      </g>
+    </symbol>
     <symbol id="smear" viewBox="0 0 470 56" preserveAspectRatio="none">
-      <g fill="#141110" filter="url(#rough)">
-        <path d="M14 14 C60 6 190 10 300 8 C350 7 392 12 420 16 L372 20 L456 27 L398 31 L438 40 C380 46 300 44 220 47 C140 50 66 49 22 44 C34 36 6 32 16 26 C4 22 18 18 14 14 Z"/>
+      <g filter="url(#rough)">
+        <path d="M16 19 C64 11 192 14 302 12 C354 11 396 16 426 20 L378 25 L460 32 L404 36 L444 45 C382 51 302 49 222 52 C142 54 68 53 24 48 C34 40 8 36 18 30 C6 26 20 22 16 19 Z" fill="#141110" opacity=".24"/>
+        <path d="M12 13 C60 5 188 9 300 7 C352 6 394 11 424 15 L374 19 L458 26 L400 30 L440 39 C380 46 300 44 220 47 C140 50 64 49 20 43 C32 35 6 31 15 25 C4 21 16 17 12 13 Z" fill="#141110"/>
+        <path d="M350 42 C392 40 430 41 464 38 L456 42 C424 45 388 45 350 44 Z" fill="#141110" opacity=".48"/>
       </g>
     </symbol>
   </defs>
@@ -55,17 +76,33 @@
     <div class="menu-mist"></div>
     <div class="menu-shade"></div>
     <main class="menu-main">
-      <header>
+      <header class="menu-header">
         <h1 class="brand-lockup">
-          <svg class="brand-pennant" viewBox="0 0 64 68" aria-hidden="true">
-            <path d="M18 62 C18.5 45 19 26 20.5 8 C21.2 8 22.4 9.5 22.6 11 C21.8 26 21.6 45 21.5 62 Z" fill="#141110"/>
-            <path d="M21 12 C32 10.5 44 12.5 56 15.2 C50 19 46 21.5 42 23.6 C47 26 51 28.5 55 31 C43 31.6 32 30 21 29 Z" fill="#141110"/>
-            <path d="M21 14.8 C29 14.2 39 15.4 48 17.2 C43.5 19.6 40.6 21.2 38 22.8 C42 24.4 45 26 47.5 27.8 C38.5 28 29 27 21 26.4 Z" fill="#b83025"/>
-            <circle cx="21" cy="8" r="3" fill="#b8902f" stroke="#141110" stroke-width="1.2"/>
-            <path d="M5 61 C17 54 31 52 43 56 C50 58 56 57 61 54.5 C57 60 50 62.5 42 60.5 C30 57.5 19 58.5 6.5 64 Z" fill="#141110"/>
+          <svg class="brand-bleed" viewBox="0 0 540 160" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <filter id="bleed-soft" x="-20%" y="-30%" width="140%" height="160%">
+                <feGaussianBlur stdDeviation="14"/>
+              </filter>
+            </defs>
+            <g filter="url(#bleed-soft)">
+              <path d="M46 108 C92 64 218 58 346 74 C402 82 438 96 420 118 C382 134 246 138 128 130 C72 126 32 120 46 108 Z" fill="#141110" opacity=".09"/>
+              <path d="M44 64 C76 42 136 44 164 70 C178 88 140 118 92 114 C50 110 26 86 44 64 Z" fill="#b8902f" opacity=".08"/>
+            </g>
+          </svg>
+          <svg class="brand-mark" viewBox="0 0 112 142" aria-hidden="true">
+            <g filter="url(#calligraphy-rough)">
+              <path d="M38 72 C39 50 40 28 41.5 11 C42.4 11 43.8 12.6 44 14.5 C43.2 31 42.8 52 42.6 72 Z" fill="#141110"/>
+              <path d="M42.5 15 C58 13 76 15.5 96 19.5 C86 24.5 79 28 73 31 C81 34.5 88 38 94 42 C76 43 58 41 42.5 39.5 Z" fill="#141110"/>
+              <path d="M43 18.6 C55 17.8 70 19.4 84 22.2 C77 25.4 72 27.6 67.5 29.8 C74 32.2 79 34.4 83 37 C69 37.5 55 36.2 43 35.4 Z" fill="#b83025"/>
+              <path d="M56 20 C62 24 62 32 57 35.5" stroke="#141110" stroke-width="2" fill="none" opacity=".32"/>
+              <circle cx="42.5" cy="10.5" r="4.2" fill="#b8902f" stroke="#141110" stroke-width="1.6"/>
+              <path d="M84 62 C78 52 64 47 47 48 C28 49 16 58 16 71 C16 84 29 90 48 94 C66 98 76 102 76 111 C76 119 66 125 51 125 C34 125 22 119 14 109 L10 113 C18 128 34 136 53 136 C77 136 93 124 93 108 C93 93 80 86 58 81 C40 77 32 73 32 66 C32 59 40 55 52 55 C64 55 73 59 79 67 Z" fill="#141110"/>
+              <path d="M6 128 C25 120 46 118 68 123 C81 126 93 125 104 121 C96 129 82 132 66 129 C46 125 27 127 8 134 Z" fill="#141110" opacity=".88"/>
+            </g>
           </svg>
           <span class="brand-sand">Sand</span>
-          <span class="brand-stratagem">Stratagem</span>
+          <span class="brand-stratagem"><span class="brand-s-hidden">S</span>tratagem</span>
+          <svg class="brand-seal" viewBox="0 0 48 48" aria-hidden="true"><use href="#brand-seal"/></svg>
           <svg class="brand-stroke" aria-hidden="true"><use href="#brush"/></svg>
         </h1>
         <p class="brand-tagline">
@@ -73,39 +110,47 @@
           <span data-i18n="game.subtitle"></span>
         </p>
       </header>
-      <nav class="menu-nav">
-        <button class="menu-item on" data-go="campaign" data-desc="menu.campaign_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.campaign"></span>
-        </button>
-        <button class="menu-item" data-go="skirmish" data-desc="menu.skirmish_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.skirmish"></span>
-          <small id="menu-seed"></small>
-        </button>
-        <button class="menu-item" data-go="custom" data-desc="menu.custom_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.custom"></span>
-        </button>
-        <button class="menu-item" data-go="guide" data-desc="menu.guide_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.guide"></span>
-        </button>
-        <button class="menu-item" data-go="watch" data-desc="menu.watch_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.watch"></span>
-        </button>
-        <button class="menu-item" data-go="settings" data-desc="menu.settings_desc">
-          <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
-          <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
-          <span class="label" data-i18n="menu.settings"></span>
-        </button>
-      </nav>
+      <div class="menu-scroll">
+        <nav class="menu-nav">
+          <button class="menu-item on" data-go="campaign" data-desc="menu.campaign_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.campaign"></span>
+          </button>
+          <button class="menu-item" data-go="skirmish" data-desc="menu.skirmish_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.skirmish"></span>
+            <small id="menu-seed"></small>
+          </button>
+          <button class="menu-item" data-go="custom" data-desc="menu.custom_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.custom"></span>
+          </button>
+          <button class="menu-item" data-go="guide" data-desc="menu.guide_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.guide"></span>
+          </button>
+          <button class="menu-item" data-go="watch" data-desc="menu.watch_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.watch"></span>
+          </button>
+          <button class="menu-item" data-go="settings" data-desc="menu.settings_desc">
+            <span class="ink-bloom" aria-hidden="true"></span>
+            <svg class="smear" aria-hidden="true"><use href="#smear"/></svg>
+            <svg class="seal-mark" aria-hidden="true" viewBox="0 0 32 32"><use href="#seal"/></svg>
+            <span class="label" data-i18n="menu.settings"></span>
+          </button>
+        </nav>
+      </div>
     </main>
     <footer class="menu-footer">
       <p class="menu-desc" id="menu-desc" data-i18n="menu.campaign_desc"></p>
@@ -264,6 +309,16 @@
           <div class="slider-wrap">
             <input class="ink-range" id="range-volume" type="range" min="0" max="100" step="5">
             <output id="volume-value" for="range-volume"></output>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="settings.music"></div>
+            <div class="small-note" data-i18n="settings.music_desc"></div>
+          </div>
+          <div class="slider-wrap">
+            <input class="ink-range" id="range-music" type="range" min="0" max="100" step="5">
+            <output id="music-value" for="range-music"></output>
           </div>
         </div>
         <div class="setting-row">
