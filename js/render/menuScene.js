@@ -293,8 +293,8 @@ function paintLayers(width, height, density, timeOfDay) {
   const gateBrazier = [fx - c * 0.46, ground + c * 0.46];
 
   const hanBanners = [
-    [tentX - c * 0.82, tentY + c * 0.3, c * 0.46],
-    [fx - c * (portrait ? 1.55 : 2.95), line + c * 0.16, c * 0.42],
+    [tentX - c * (portrait ? 0.82 : 1.4), tentY + c * 0.3, c * 0.46],
+    [fx - c * (portrait ? 1.55 : 3.7), line + c * 0.16, c * 0.42],
   ];
 
   const fore = layer('fore', (g) => {
@@ -307,6 +307,9 @@ function paintLayers(width, height, density, timeOfDay) {
     // Siege tower under construction on the right flank.
     siegeScaffold(g, scaffoldX, scaffoldY, c * 0.64);
     campfire(g, campFire2[0], campFire2[1], c * 0.3);
+
+    // Han banners stand behind the army so the soldiers in front hide their poles.
+    for (const [x, y, h] of hanBanners) foldedPennant(g, x, y, h, HAN);
 
     // Besieging Han army in varied formations and poses.
     const army = [
@@ -322,8 +325,6 @@ function paintLayers(width, height, density, timeOfDay) {
     for (const [type, dx, dy] of army) {
       squad(g, type, 'HAN', fx + dx * c, line + dy * c, c * 0.45, Math.round(dx * 10 + dy * 5));
     }
-
-    for (const [x, y, h] of hanBanners) foldedPennant(g, x, y, h, HAN);
 
     for (const [dx, dy, s] of [
       [1.42, 0.42, 0.3],
