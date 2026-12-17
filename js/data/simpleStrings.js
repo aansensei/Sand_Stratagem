@@ -70,7 +70,7 @@ const entries = {
   'watch.army': ['Army', 'Quân'],
   'menu.campaign': ['Campaign', 'Chiến dịch'],
   'menu.custom': ['Custom battle', 'Trận tùy chỉnh'],
-  'menu.watch': ['Watch commanders', 'Xem tướng đấu'],
+  'menu.watch': ['Watch commanders', 'Hào Kiệt Tranh Đấu'],
   'battle.stratagem_ready': ['Ready', 'Sẵn sàng'],
   'simple.recharging': ['Recharging: {n}s', 'Hồi sau {n}s'],
   'short.DECOY': ['Draw enemies away', 'Dụ địch rời vị trí'],

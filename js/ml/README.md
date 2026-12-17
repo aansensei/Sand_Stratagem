@@ -6,7 +6,8 @@ A small neural network (11 inputs, 8 hidden neurons) adds its opinion to how goo
 | --- | --- |
 | `squadBrain.js` | The network the battle runs |
 | `generals.js` | Which brain leads each side |
-| `weights.js` | The learned numbers, `null` plays the hand written rules |
+| `weights.js` | The newest learned numbers, `null` plays the hand written rules |
+| `campaignWeights.js` | The boss brains the campaign is balanced against. Rebalance the stages after changing it |
 | `train.mjs` | Offline neuroevolution with the cross entropy method, needs only Node |
 
 ```sh
