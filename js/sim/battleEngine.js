@@ -1422,7 +1422,7 @@ export class BattleEngine {
     };
 
     // A squad that has marched to its post fights in reach, helps a neighbour, then walks back
-    if (!this.watchMode && !u.holdFire && u.playerOrder?.kind === 'HOLD' && u.playerOrder.arrived) {
+    if (!u.holdFire && u.playerOrder?.kind === 'HOLD' && (u.playerOrder.waiting || u.playerOrder.arrived && !this.watchMode)) {
       return heldTarget() || this._postRelief(u);
     }
 
@@ -1467,7 +1467,16 @@ export class BattleEngine {
       }
     }
 
-    if (u.playerOrder?.kind === 'HOLD' && (u.manualOverride || !u.tacticalOrder)) return heldTarget();
+    const autonomous = this.watchMode && !u.manualOverride && !u.holdFire && !u.ambushWaiting &&
+      ['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(u.tacticalOrder?.kind) &&
+      (u.tacticalOrder.reached || u.playerOrder?.arrived || Math.hypot(u.x - u.tacticalOrder.x, u.y - u.tacticalOrder.y) < 0.65 || this.tick < (u._planBlockedUntil || 0));
+    if (autonomous) {
+      u.tacticalOrder.reached = true;
+      const contact = chooseTarget(this, u, { key: 'advance', bonus: e => fieldBonus(this, u, e) });
+      if (contact) { u.playerOrder = null; return contact; }
+    }
+    // Finished assault columns use field objectives and breach routes when no opponent can be reached.
+    if (!autonomous && u.playerOrder?.kind === 'HOLD' && (u.manualOverride || !u.tacticalOrder)) return heldTarget();
     const decoy = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN)?.activeDecoy;
     if (decoy) {
       const dist = Math.hypot(decoy.x - u.x, decoy.y - u.y);
@@ -1482,9 +1491,9 @@ export class BattleEngine {
         return unitTarget(u, foe);
       }
     }
-    const commandTarget = this.commandSystem.target(u);
+    const commandTarget = autonomous ? null : this.commandSystem.target(u);
     if (commandTarget) return commandTarget;
-    if (u.playerOrder?.kind === 'HOLD') return heldTarget();
+    if (!autonomous && u.playerOrder?.kind === 'HOLD') return heldTarget();
 
     // Docked siege towers act as fixed assault bridges onto the wall parapet.
     if (u.type === UNIT_TYPES.SIEGE_TOWER && u.dockedWall) {
@@ -2298,7 +2307,12 @@ export class BattleEngine {
       return;
     }
 
-    if (this.canStepBetween(u.x, u.y, nextX, nextY, u.type, true, u.faction)) {
+    // A reserve spawned on stairs may leave toward a legal neighbour without admitting new engines onto stairs.
+    const startCol = Math.floor(u.x), startRow = Math.floor(u.y);
+    const leavingStairs = this.stage.grid[startRow]?.[startCol] === TERRAIN.STAIRS && !UNIT_STATS[u.type].isFoot &&
+      nc === startCol && nr === startRow &&
+      this.canTraverseEdge(startCol, startRow, startCol + Math.sign(vx), startRow + Math.sign(vy), u.type, false, false, u.faction);
+    if (leavingStairs || this.canStepBetween(u.x, u.y, nextX, nextY, u.type, true, u.faction)) {
       u.x = nextX;
       u.y = nextY;
     } else if (this.isTilePassable(nc, Math.floor(u.y), u.type, u.faction)) {
@@ -2337,6 +2351,9 @@ export class BattleEngine {
       const or = Math.floor(other.y);
       const otherDist = Math.hypot(wpX - other.x, wpY - other.y);
       const between = Math.hypot(other.x - u.x, other.y - u.y);
+      // A stopped squad cannot reserve a crossing indefinitely.
+      const progress = Math.hypot(other.x - other.prevX, other.y - other.prevY);
+      if ((!this.stage.campaign || this.watchMode) && (!other.isMoving || progress < 0.005)) return;
       if ((oc === nc && or === nr) || (otherDist + 0.14 < myDist && between < 0.95)) {
         yieldLevel = between < 0.78 ? 2 : Math.max(yieldLevel, 1);
       }
@@ -3175,9 +3192,29 @@ export class BattleEngine {
         const allowGateGoal = target.kind === 'GATE' || target.kind === 'WALL' || target.kind === 'MOAT';
         const allowIntactGates = u.faction === FACTIONS.CHU;
         const stopInRange = stats.isRanged && target.kind !== 'REPOSITION' && target.kind !== 'FLAG' ? effectiveRange : 0;
-        const wp = this.findNextWaypoint(u.x, u.y, target.x, target.y, u.type, allowGateGoal, allowIntactGates, stopInRange);
+        let wp = this.findNextWaypoint(u.x, u.y, target.x, target.y, u.type, allowGateGoal, allowIntactGates, stopInRange);
+        if (u._detour && this.tick < u._detour.until && Math.hypot(u.x - u._detour.x, u.y - u._detour.y) > .2) wp = u._detour;
+        if ((!this.stage.campaign || this.watchMode) && this.stage.gates.length && (u._blockedTicks || 0) >= 45 && wp) {
+          let best = null, bestScore = Infinity;
+          for (let k = 0; k < 8; k++) {
+            const angle = k * Math.PI / 4;
+            const x = u.x + Math.cos(angle) * .85, y = u.y + Math.sin(angle) * .85;
+            if (!this.canStepBetween(u.x, u.y, x, y, u.type, true, u.faction)) continue;
+            let crowd = 0;
+            this._forEachNearbyUnit(x, y, .7, other => { if (other !== u && other.alive && !other.fled) crowd += Math.max(0, .7 - Math.hypot(other.x - x, other.y - y)); });
+            const score = Math.hypot(target.x - x, target.y - y) + crowd * 4;
+            if (score < bestScore) { bestScore = score; best = { x, y, until: this.tick + 45 }; }
+          }
+          if (best) { u._detour = best; wp = best; }
+          u._blockedTicks = 0;
+        }
 
         if (!wp) {
+          if (this.watchMode && !u.manualOverride && target.kind === 'REPOSITION' && u.tacticalOrder?.kind !== 'GUARD' && !u.ambushWaiting) u._planBlockedUntil = this.tick + 90;
+          if (target.kind === 'UNIT') {
+            u._unreachable = { id: target.unit.id, until: this.tick + 90, connectivity: this._connectivityKey };
+            u._tacticsChoice = null;
+          }
           u.orderReason = 'order.reason.path';
           u.isMoving = false;
           this._stepStamina(u, stats, dt, false, false, terrain);
@@ -3261,6 +3298,7 @@ export class BattleEngine {
           }
           // A squad hemmed in and creeping under this step length counts as standing
           u.isMoving = Math.hypot(u.x - u.prevX, u.y - u.prevY) >= 0.005;
+          u._blockedTicks = u.isMoving ? 0 : (u._blockedTicks || 0) + 1;
         } else {
           u.isMoving = false;
         }
