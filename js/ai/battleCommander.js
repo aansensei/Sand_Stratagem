@@ -27,6 +27,12 @@ export class BattleCommander {
   observe() {
     this.own = this.engine.units.filter((u) => u.faction === this.faction && active(u));
     this.seen = this.engine.units.filter((u) => u.faction !== this.faction && active(u) && this.engine.ambushSystem.canSee(this.faction, u));
+    // A completed diversion march returns control to the computer commander.
+    for (const u of this.own) {
+      if (u.manualOverride && u.playerOrder?.arrived && !u.ambushWaiting && !u.withdrawal) {
+        this.engine.issueOrder([u.id], { kind: 'RESUME', faction: this.faction });
+      }
+    }
     let moving = false;
     for (const u of this.own) {
       const old = this.positions.get(u.id);

@@ -16,7 +16,19 @@ export function visible(engine, u, e) {
 }
 export function canEngage(engine, u, e) {
   if (!visible(engine, u, e)) return false;
-  if (UNIT_STATS[u.type].isRanged) return true;
+  if ((!engine.stage.campaign || engine.watchMode) && u._unreachable?.id === e.id && engine.tick < u._unreachable.until && u._unreachable.connectivity === engine._connectivityKey) return false;
+  if (UNIT_STATS[u.type].isRanged) {
+    if (engine.stage.campaign && !engine.watchMode) return true;
+    if (inReach(engine, u, e)) return true;
+    // The flow field searches reachable firing cells instead of requiring entry into the enemy tile.
+    if (engine.canUnitReach(u, e.x, e.y, u.faction === FACTIONS.CHU)) return true;
+    const paths = u._firingPaths || (u._firingPaths = new Map());
+    const cache = paths.get(e.id);
+    if (cache && engine.tick - cache.tick < REPLAN && cache.connectivity === engine._connectivityKey) return cache.ok;
+    const ok = Boolean(engine.findNextWaypoint(u.x, u.y, e.x, e.y, u.type, false, u.faction === FACTIONS.CHU, engine.getUnitEffectiveRange(u)));
+    paths.set(e.id, { tick: engine.tick, connectivity: engine._connectivityKey, ok });
+    return ok;
+  }
   return engine.canUnitReach(u, e.x, e.y, u.faction === FACTIONS.CHU);
 }
 export function inReach(engine, u, e, d = distance(u, e)) {

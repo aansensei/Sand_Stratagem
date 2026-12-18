@@ -113,3 +113,63 @@ test('local relief and target commitments replay deterministically with the same
   };
   assert.deepEqual(simulate(), simulate());
 });
+
+
+test('watch assault keeps engaging after reaching its formation mark', () => {
+  const e = make([dep('marcher', H, T.INFANTRY, 6, 7)], [dep('foe', C, T.INFANTRY, 11, 7)]);
+  e.watchMode = true;
+  e.ambushSystem.canSee = () => true;
+  e.issueOrder(['foe'], { kind: 'HOLD', faction: C });
+  const u = get(e, 'marcher');
+  e.commandSystem.apply(u, { kind: 'ATTACK_MOVE', x: u.x, y: u.y, source: 'PLAN' });
+  run(e, 180);
+  assert.ok(u.x > 8.5, 'assault advances beyond the completed mark');
+  assert.equal(u.manualOverride, false);
+});
+
+test('stationary ally does not reserve a one tile gate', () => {
+  const e = make([dep('front', H, T.INFANTRY, 8, 7), dep('one', H, T.INFANTRY, 7, 7), dep('two', H, T.INFANTRY, 6, 7)], [dep('foe', C, T.INFANTRY, 20, 7)]);
+  for (let row = 0; row < GRID_ROWS; row++) e.stage.grid[row][8] = TERRAIN.WALL;
+  e.stage.grid[7][8] = TERRAIN.GATE;
+  e.stage.gates.push({ col: 8, row: 7, hp: 0, maxHp: 320, breached: true });
+  e._gateByIdx[7 * GRID_COLS + 8] = e.stage.gates[0];
+  e._connectivityDirty = true;
+  e.issueOrder(['front', 'foe'], { kind: 'HOLD' });
+  for (const id of ['one', 'two']) e.issueOrder([id], { kind: 'MOVE', x: 11.5, y: id === 'one' ? 7.2 : 7.8 });
+  assert.equal(e._shouldYieldAtChokepoint(get(e, 'one'), 8.5, 7.5), 0);
+  run(e, 300);
+  for (const id of ['one', 'two']) assert.ok(get(e, id).x > 9, id + ' gets past the standing ally');
+});
+
+test('archer discards an unreachable firing target for a reachable opponent', () => {
+  const e = make([dep('bow', H, T.ARCHER, 3, 7)], [dep('isolated', C, T.INFANTRY, 12, 7), dep('reachable', C, T.INFANTRY, 3, 13)]);
+  for (let row = 0; row < GRID_ROWS; row++) e.stage.grid[row][7] = TERRAIN.RIVER;
+  e._connectivityDirty = true;
+  const bow = get(e, 'bow');
+  bow._aimId = 'isolated';
+  assert.equal(e.selectTarget(bow)?.unit?.id, 'reachable');
+});
+
+
+test('a waiting column protects a nearby ally and keeps its trigger post', () => {
+  const e = make([dep('waiting', H, T.SPEARMEN, 6, 7), dep('friend', H, T.ARCHER, 8, 6)], [dep('raider', C, T.CAVALRY, 9, 6)]);
+  const u = get(e, 'waiting');
+  e.issueOrder(['raider'], { kind: 'HOLD', faction: C });
+  u.playerOrder = { kind: 'HOLD', waiting: true, x: u.x, y: u.y };
+  observedHit(e, 'raider', 'friend');
+  run(e, 12);
+  assert.equal(u._aimId, 'raider');
+  assert.equal(u.playerOrder.x, 6.5);
+  assert.ok(Math.hypot(u.x - 9.5, u.y - 6.5) < Math.hypot(3, 1));
+});
+
+test('an engine spawned on stairs can leave for a legal neighbouring tile', () => {
+  const e = make([dep('ram', H, T.SIEGE_RAM, 6, 7)], [dep('foe', C, T.INFANTRY, 20, 7)]);
+  const u = get(e, 'ram');
+  e.stage.grid[7][6] = TERRAIN.STAIRS;
+  e._connectivityDirty = true;
+  e.issueOrder(['ram'], { kind: 'MOVE', x: 8.5, y: 7.5 });
+  run(e, 180);
+  assert.ok(u.x > 7.5);
+  assert.equal(e.isTilePassable(6, 7, T.SIEGE_RAM, H), false);
+});

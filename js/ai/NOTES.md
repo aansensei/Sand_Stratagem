@@ -78,3 +78,33 @@ The first implementation replanned every eight ticks and changed target whenever
 ## Tests
 
 Six new deterministic behavior tests cover both sides, campaign relief, HOLD, MOVE and replay. Focused movement, command and ambush tests passed. The first full run passed 124 of 126 tests. The revised full run passed 125 of 126 tests, including the 240 battle terrain sweep, all equal gold counter duels, and mixed army campaign test (24/40 wins versus 20/40 for the strongest single type). The only remaining failure was the parallel 120 squad timing benchmark: 8.111 ms average versus a 5 ms threshold. Re-running the unchanged benchmark alone on the final patch passed: 2.558 ms average, 10.313 ms p99; the unmodified tree measured 2.820 ms average, 6.726 ms p99 under the same isolated command. Timing under parallel load is not established as a pass. The final held artillery check was added after the revised full run started; the focused new behavior, movement, commands and ambush run passed all 17 tests after that change. No existing tests were altered.
+
+
+## Round 2
+
+Assault columns remember reaching their formation point while their plan is reapplied. Watch squads then choose a visible reachable opponent or follow the existing siege objective. A completed diversion MOVE relinquishes manual override to its computer commander. GUARD, ambush, explicit HOLD and an unfinished MOVE keep their semantics. A waiting player column has a fixed post and may relieve an attacked neighbour inside the existing four tile leash.
+
+At gates, a stationary ally no longer reserves passage in skirmish and watch battles. A squad blocked for 45 ticks on a fortress map evaluates eight legal local steps using nearby occupancy, then keeps its chosen detour briefly. Targets with a failed path are excluded temporarily until their retry tick or a connectivity change. Ranged squads can search a reachable firing position across disconnected terrain. Results are cached by foe and connectivity. Formation posts in watch mode are projected to a cell the squad type can reach. Reserves spawned on stairs can step out toward a legal neighbour, without making stairs passable for incoming cavalry or engines.
+
+The movement and target rejection changes apply to skirmish and watch combat. Ordinary campaign battles retain their existing traffic and ranged targeting behavior to preserve the tested pacing and combat counters. No stats, prices, budgets, maps, trained weights or visuals changed.
+
+The original idle definition and denominator are unchanged. The probe also prints longest consecutive idle duration, and the duration without a wall archer, ambush or explicit HOLD reason.
+
+| Battle | Before idle share | After idle share | Longest without role reason |
+|---|---:|---:|---:|
+| Sand table SK-1 | 4.1% | 1.7% | 8 seconds |
+| Sand table SK-2 | 12.2% | 0.8% | 3 seconds |
+| Sand table SK-3 | 0.6% | 0.8% | 7 seconds |
+| Watch BALANCED vs BALANCED | 14.9% | 0.8% | 0 seconds |
+| Watch AGGRESSIVE vs CAUTIOUS | 13.5% | 0.3% | 0 seconds |
+| Watch SENSEI vs BALANCED | 7.5% | 0.9% | 8 seconds |
+
+SK-3 regresses slightly in share, but stays below 3%. The 14 second longest watch pause is an ambush. These six seeds are regression fixtures, not a general guarantee for every map or seed.
+
+Five additional behavior tests cover continued assault, two squads passing a standing ally through a one tile gate, a reachable firing target, a waiting column defending a neighbour and an engine leaving stairs. The existing explicit HOLD and MOVE tests remain intact.
+
+Browser observation used local index.html in Chrome, Hào Kiệt Tranh Đấu, at four times speed. The opening army clustered at the gate, then the wings and rear ranks joined the interior fight. Archers remained on the parapet and a small ambush group stayed out of contact during the observed interval. This was one visible battle, not a phone timing measurement.
+
+Final validation ran `node --test --test-concurrency=1`: 132 tests passed, zero failed, in 437.9 seconds. The 120 squad benchmark averaged 2.267 ms with 7.835 ms p99. The mixed army won 24/40 battles and the strongest single type, archers, won 18/40. Campaign pacing, the 240 battle terrain sweep, equal gold counter duels, explicit HOLD, MOVE and deterministic watch replay all passed. An earlier parallel run failed the timing benchmark under load. An intermediate implementation also failed campaign pacing and a counter duel; the final implementation preserves the campaign targeting behavior and passes those checks without changing tests.
+
+The idle probe script was already untracked when this task began. It remains untracked and now includes consecutive idle duration and role reasons. No commit, push, branch switch or deployment was performed. The main Sand_Stratagem working tree was not modified.

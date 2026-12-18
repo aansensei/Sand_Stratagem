@@ -93,7 +93,7 @@ export class CommandSystem {
       if (!units.length) continue;
       if (!c.started) {
         if (!this.trigger(c, step, units)) {
-          for (const u of units) { u.tacticalOrder = null; u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing }; u.orderLabel = 'WAIT'; u.orderReason = 'order.reason.trigger'; }
+          for (const u of units) { u.tacticalOrder = null; if (!u.playerOrder?.waiting) u.playerOrder = { kind: 'HOLD', x: u.x, y: u.y, facing: u.facing, waiting: true }; u.orderLabel = 'WAIT'; u.orderReason = 'order.reason.trigger'; }
           continue;
         }
         c.started = true; c.stepTick = this.engine.tick; c.lastSignal = c.signal; c._slotCache = null;
@@ -119,8 +119,22 @@ export class CommandSystem {
 
       for (const u of units) {
         const slot = slotMap?.get(u.id);
-        const destX = slot ? slot.x : target.x;
-        const destY = slot ? slot.y : target.y;
+        let destX = slot ? slot.x : target.x;
+        let destY = slot ? slot.y : target.y;
+        // A formation point suitable for infantry may lie beyond a horse or engine crossing.
+        if (this.engine.watchMode && !target.targetId && step.target.kind === 'TILE') {
+          const key = `${destX}|${destY}|${this.engine._connectivityKey}`;
+          if (u._reachablePost?.key !== key) {
+            let best = null, score = Infinity;
+            for (let row = 0; row < GRID_ROWS; row++) for (let col = 0; col < GRID_COLS; col++) {
+              const d = (col + .5 - destX) ** 2 + (row + .5 - destY) ** 2;
+              if (d >= score || !this.engine.isTilePassable(col, row, u.type, u.faction) || !this.engine.canUnitReach(u, col + .5, row + .5, u.faction === FACTIONS.CHU)) continue;
+              best = { x: col + .5, y: row + .5 }; score = d;
+            }
+            u._reachablePost = { key, point: best };
+          }
+          if (u._reachablePost.point) { destX = u._reachablePost.point.x; destY = u._reachablePost.point.y; }
+        }
         const facing = slot ? slot.facing : null;
         this.apply(u, { kind: orderKind, ...target, x: destX, y: destY, facing, target: step.target, stance: step.stance, source: 'PLAN' });
       }
@@ -157,7 +171,8 @@ export class CommandSystem {
     if (order.kind === 'FALL_BACK') { const dir = u.faction === FACTIONS.HAN ? -1 : 1; u.playerOrder = { kind: 'FALL_BACK', x: Math.max(.5, Math.min(GRID_COLS - .5, u.x + dir * 4.5)), y: u.y }; u.withdrawal = { ...u.playerOrder }; u.tacticalOrder = null; return true; }
     if (order.kind === 'FOCUS') { u.playerOrder = { kind: 'FOCUS', targetId: order.targetId }; u.tacticalOrder = null; return true; }
     if (order.kind === 'MOVE') { u.playerOrder = { kind: 'MOVE', x: order.x, y: order.y, facing: Number.isFinite(order.facing) ? order.facing : null }; u.tacticalOrder = null; return true; }
-    u.tacticalOrder = { ...order }; u.playerOrder = null; u.withdrawal = null;
+    const samePost = u.tacticalOrder?.kind === order.kind && u.tacticalOrder.x === order.x && u.tacticalOrder.y === order.y;
+    u.tacticalOrder = { ...order, reached: samePost && u.tacticalOrder.reached }; u.playerOrder = null; u.withdrawal = null;
     return true;
   }
 
@@ -183,6 +198,7 @@ export class CommandSystem {
       if (wall) return { kind: 'WALL', wall, ...target, dist };
     }
     if (dist < 0.55) {
+      order.reached = true;
       if (Number.isFinite(order.facing)) u.facing = order.facing;
       if (order.kind === 'AMBUSH') { u.ambushWaiting = true; u.holdFire = true; u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing }; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 }; }
       if (order.kind === 'GUARD') u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing };
