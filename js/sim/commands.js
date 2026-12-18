@@ -186,7 +186,7 @@ export class CommandSystem {
       if (Number.isFinite(order.facing)) u.facing = order.facing;
       if (order.kind === 'AMBUSH') { u.ambushWaiting = true; u.holdFire = true; u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing }; return { kind: 'WAIT', x: u.x, y: u.y, dist: 0 }; }
       if (order.kind === 'GUARD') u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing };
-      if (['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(order.kind)) u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing };
+      if (['ATTACK_MOVE', 'CHARGE', 'FLANK_LEFT', 'FLANK_RIGHT'].includes(order.kind)) u.playerOrder = { kind: 'HOLD', x: target.x, y: target.y, facing: u.facing, arrived: true };
       return null;
     }
     const enemyNear = e.units.some((other) => active(other) && !other.concealed && other.faction !== u.faction && (!e.watchMode || e.ambushSystem.canSee(u.faction, other)) && Math.hypot(other.x - u.x, other.y - u.y) <= e.getUnitEffectiveRange(u) + .8);

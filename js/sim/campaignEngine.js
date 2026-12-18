@@ -16,8 +16,8 @@ import {
 } from '../core/constants.js';
 import { BattleEngine } from './battleEngine.js';
 import { prepareReserveOptions, ReserveController } from './reserves.js';
-import { chooseDefenderPlan, targetUtility } from '../ai/commandUtility.js';
-import { BRAIN_SCALE, brainScore } from '../ml/squadBrain.js';
+import { chooseDefenderPlan } from '../ai/commandUtility.js';
+import { chooseTarget, canEngage, reliefTarget, unitTarget } from '../ai/unitTactics.js';
 
 const FOREST_SIGHT = 2.05;
 const SPOTTED_TICKS = 90;
@@ -313,7 +313,10 @@ export class CampaignEngine extends BattleEngine {
   }
 
   selectTarget(u) {
-    if (this.watchMode || (u.faction === FACTIONS.CHU && (u.playerOrder || u.tacticalOrder || u.holdFire))) return super.selectTarget(u);
+    // Marching orders are obeyed as given. A standing attacker still shoots a tower or sluice in reach
+    const marching = u.playerOrder?.kind === 'MOVE' || u.playerOrder?.kind === 'FALL_BACK';
+    const ordered = u.faction === FACTIONS.CHU && (u.playerOrder || u.tacticalOrder);
+    if (this.watchMode || u.holdFire || marching || ordered) return super.selectTarget(u);
     return u.faction === FACTIONS.HAN ? this._selectAttackerTarget(u) : this._selectDefenderTarget(u);
   }
 
@@ -368,7 +371,7 @@ export class CampaignEngine extends BattleEngine {
     const load = new Map();
     const free = [];
     for (const u of this._activeChu) {
-      if (!u.alive || u.routed || UNIT_STATS[u.type].isArtillery || (u.aiRole === 'GARRISON_ARCHER' && u._isOnWall)) continue;
+      if (!u.alive || u.routed || u.playerOrder || u.tacticalOrder || u.holdFire || UNIT_STATS[u.type].isArtillery || (u.aiRole === 'GARRISON_ARCHER' && u._isOnWall)) continue;
       let nearest = Infinity;
       for (const e of intruders) nearest = Math.min(nearest, Math.hypot(e.x - u.x, e.y - u.y));
       if (u.isCommander && nearest > 4.5) continue;
@@ -378,12 +381,13 @@ export class CampaignEngine extends BattleEngine {
     free.sort((a, b) => a.rank - b.rank || a.u.id - b.u.id);
     for (const { u, nearest } of free) {
       if (need <= 0 && nearest > 3) continue;
-      const own = this._compChu[u._cellIdx];
+      const comp = UNIT_STATS[u.type].isFoot ? this._compChu : this._compChuMounted;
+      const own = comp[u._cellIdx];
       const ranged = UNIT_STATS[u.type].isRanged;
       let best = null;
       let bestCost = Infinity;
       for (const e of intruders) {
-        if (!ranged && (own === -1 || this._compChu[e._cellIdx] !== own)) continue;
+        if (!ranged && (own === -1 || comp[e._cellIdx] !== own)) continue;
         const cost = Math.hypot(e.x - u.x, e.y - u.y) + CROWDING_COST * (load.get(e.id) || 0);
         if (cost < bestCost) {
           bestCost = cost;
@@ -406,6 +410,53 @@ export class CampaignEngine extends BattleEngine {
     u._sortieState = 'IDLE';
     u.withdrawal = null;
     return this._unitTarget(u, foe);
+  }
+
+  // Assign local relief separately from the existing camp alarm. Keep at least one
+  // guard assigned to each gate, and no more than half the eligible force on relief.
+  _assignLocalRelief() {
+    if (this._reliefTick != null && this.tick - this._reliefTick < 12) return;
+    this._reliefTick = this.tick;
+    const previous = this._localRelief || new Map();
+    this._localRelief = new Map();
+    const guards = this._activeChu.filter(u => living(u) && u.aiRole === 'GATE_GUARD');
+    const posts = new Map();
+    const post = u => {
+      let nearest = null, d = Infinity;
+      for (const gate of this.stage.gates) {
+        const gd = Math.hypot(u.homeX - gate.col - .5, u.homeY - gate.row - .5);
+        if (gd < d) { d = gd; nearest = gate; }
+      }
+      return nearest || 'field';
+    };
+    for (const u of guards) posts.set(post(u), (posts.get(post(u)) || 0) + 1);
+    const eligible = this._activeChu.filter(u => living(u) && !u.playerOrder && !u.tacticalOrder && !u.holdFire &&
+      !u.concealed && !u.withdrawal && !u.isCommander && !UNIT_STATS[u.type].isEngine &&
+      ['GATE_GUARD', 'RESERVE', 'SALLY_VANGUARD'].includes(u.aiRole) && (!u._sortieState || u._sortieState === 'IDLE') &&
+      !this._defenseOrders?.has(u.id));
+    const load = new Map();
+    let budget = Math.ceil(eligible.length / 2);
+    eligible.sort((a, b) => Number(previous.has(b.id)) - Number(previous.has(a.id)));
+    for (const u of eligible) {
+      if (!budget) break;
+      if (u.aiRole === 'GATE_GUARD' && (posts.get(post(u)) || 0) <= 1) continue;
+      const cap = Math.min(6.5, Math.max(4.5, (u.maxChase || 0) + 2.5));
+      const allowed = e => Math.hypot(e.x - u.homeX, e.y - u.homeY) <= cap && (load.get(e.id) || 0) < 2;
+      const foe = reliefTarget(this, u, allowed, previous.get(u.id)?.foe);
+      if (!foe) continue;
+      this._localRelief.set(u.id, { foe, cap });
+      load.set(foe.id, (load.get(foe.id) || 0) + 1);
+      if (u.aiRole === 'GATE_GUARD') posts.set(post(u), posts.get(post(u)) - 1);
+      budget--;
+    }
+  }
+
+  _localReliefTarget(u) {
+    this._assignLocalRelief();
+    const order = this._localRelief.get(u.id);
+    if (!order || !canEngage(this, u, order.foe) || u.withdrawal || u.concealed ||
+      Math.hypot(order.foe.x - u.homeX, order.foe.y - u.homeY) > order.cap) return null;
+    return unitTarget(u, order.foe);
   }
 
   _selectDefenderTarget(u) {
@@ -474,6 +525,13 @@ export class CampaignEngine extends BattleEngine {
         this.ambushRevealed = true;
         this.emitCallout('callout.ambush_sprung', u.x, u.y - 0.35, PALETTE.chuAccent);
       }
+    }
+
+    const localRelief = this._localReliefTarget(u);
+    if (localRelief) { u._wasRelieving = true; return localRelief; }
+    if (u._wasRelieving && ((u.aiRole === 'RESERVE' && !u.reserveTriggered) || (u.aiRole === 'SALLY_VANGUARD' && !u.sallyTriggered))) {
+      if (Math.hypot(u.x - u.homeX, u.y - u.homeY) > .55) return this._moveOrder(u, u.homeX, u.homeY);
+      u._wasRelieving = false;
     }
 
     if (u.aiRole === 'RESERVE' && !u.reserveTriggered) {
@@ -572,16 +630,10 @@ export class CampaignEngine extends BattleEngine {
     }
 
     const isRanged = UNIT_STATS[u.type].isRanged;
-    const enemies = seen;
-    const comp = this._compChu;
-    const uIdx = u._cellIdx ?? (Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.y))) * GRID_COLS + Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x))));
-    const uComp = comp[uIdx];
+    const uIdx = u._cellIdx;
     const style = this.aiProfile.commanderStyle || '';
     const counterWeight = style === 'ZANG_TU_CITADEL' ? 7.0 : 5.2;
-
-    let best = null;
-    let bestScore = -Infinity;
-    const reach = super.getUnitEffectiveRange(u);
+    const reach = this.getUnitEffectiveRange(u);
     const reliefPress = this.objective?.type === 'SURVIVE_RELIEF' && this.elapsed >= 4;
     const gateGuardCap = u._nudgeUntilTick > this.tick
       ? 24
@@ -592,48 +644,29 @@ export class CampaignEngine extends BattleEngine {
           : breached || gateWeak
             ? Math.max(u.maxChase, 4.2)
             : Math.max(u.maxChase, 2.8);
-    const brain = this.brains[u.faction];
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i];
-      if (!isRanged) {
-        if (uComp === -1 || comp[e._cellIdx] !== uComp) continue;
-      }
-      const dx = e.x - u.x;
-      const dy = e.y - u.y;
-      const distSq = dx * dx + dy * dy;
-      if (bestScore > -Infinity && u.aiRole !== 'GARRISON_ARCHER') {
-        const maxBonus = 4.5 + counterWeight + 8 + (brain ? BRAIN_SCALE : 0);
-        const threshold = (maxBonus - bestScore) / 2.2;
-        if (threshold > 0 && distSq >= threshold * threshold) continue;
-      }
-      const d = Math.sqrt(distSq);
-      if (u.aiRole === 'GARRISON_ARCHER' && d > reach + 0.5) continue;
-      if (u.aiRole === 'GATE_GUARD') {
-        const hx = e.x - u.homeX;
-        const hy = e.y - u.homeY;
-        if (hx * hx + hy * hy > (gateGuardCap + 0.6) * (gateGuardCap + 0.6)) continue;
-      }
-      let score = -d * 2.2;
-      score += targetUtility(u, e, d);
-      if (u.aiRole === 'GARRISON_ARCHER') {
-        if (e.type === UNIT_TYPES.SIEGE_RAM || e.type === UNIT_TYPES.SIEGE_TOWER) score += 4.2;
-        if (e.type === UNIT_TYPES.TREBUCHET || e.type === UNIT_TYPES.GREAT_CROSSBOW) score += counterWeight;
-        if (this.stage.grid[Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(e.y)))][Math.max(0, Math.min(GRID_COLS - 1, Math.floor(e.x)))] === TERRAIN.FORD) score += 2.5;
-      }
-      if (isRanged && (e.type === UNIT_TYPES.TREBUCHET || e.type === UNIT_TYPES.GREAT_CROSSBOW)) {
-        score += counterWeight * 0.7;
-        if (this.tick - this._counterBatteryCalloutTick >= 300) {
-          this._counterBatteryCalloutTick = this.tick;
-          this.emitCallout('callout.counter_battery', u.x, u.y - 0.35, PALETTE.chuAccent);
+    const best = chooseTarget(this, u, {
+      key: 'defender:' + u.aiRole + ':' + gateGuardCap,
+      eligible: (e, d) => {
+        if (u.aiRole === 'GARRISON_ARCHER' && d > reach + .5) return false;
+        if (u.aiRole === 'GATE_GUARD' && Math.hypot(e.x - u.homeX, e.y - u.homeY) > gateGuardCap + .6) return false;
+        return true;
+      },
+      bonus: (e) => {
+        let score = 0;
+        if (u.aiRole === 'GARRISON_ARCHER') {
+          if (e.type === UNIT_TYPES.SIEGE_RAM || e.type === UNIT_TYPES.SIEGE_TOWER) score += 4.2;
+          if (e.type === UNIT_TYPES.TREBUCHET || e.type === UNIT_TYPES.GREAT_CROSSBOW) score += counterWeight;
+          if (this.getTerrainAt(e.x, e.y) === TERRAIN.FORD) score += 2.5;
         }
+        if (isRanged && UNIT_STATS[e.type].isArtillery) score += counterWeight * .7;
+        if (u.aiRole === 'SALLY_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) score += 4.5;
+        if (UNIT_STATS[u.type].isMounted && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM || UNIT_STATS[e.type].isArtillery)) score += 3.5;
+        return score;
       }
-      if (u.aiRole === 'SALLY_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) score += 4.5;
-      if (UNIT_STATS[u.type]?.isMounted && (e.type === UNIT_TYPES.ARCHER || e.type === UNIT_TYPES.SIEGE_RAM || UNIT_STATS[e.type]?.isArtillery)) score += 3.5;
-      if (brain && score + BRAIN_SCALE > bestScore) score += brainScore(brain, u, e, d);
-      if (score > bestScore) {
-        bestScore = score;
-        best = { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist: d };
-      }
+    });
+    if (best && isRanged && UNIT_STATS[best.unit.type].isArtillery && this.tick - this._counterBatteryCalloutTick >= 300) {
+      this._counterBatteryCalloutTick = this.tick;
+      this.emitCallout('callout.counter_battery', u.x, u.y - .35, PALETTE.chuAccent);
     }
 
     // Shift idle or underengaged parapet archers along walls toward ladders, towers, or climbers

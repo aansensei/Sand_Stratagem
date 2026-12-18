@@ -31,11 +31,12 @@ import { BattlefieldWeather } from './weather.js';
 import { CommandSystem, ORDER_KINDS } from './commands.js';
 import { computeFormationSlots } from './formation.js';
 import { AmbushSystem } from './ambush.js';
-import { targetUtility } from '../ai/commandUtility.js';
-import { BRAIN_SCALE, brainScore } from '../ml/squadBrain.js';
+import { chooseTarget, fieldBonus, inReach, recordThreat, reliefTarget, unitTarget, visible } from '../ai/unitTactics.js';
 import { brainsFor } from '../ml/generals.js';
 
 const SALLY_OPEN_SEC = 3.2;
+// How far from its post a squad that has finished marching goes to help a neighbour
+const POST_LEASH = 4;
 const SALLY_COOLDOWN_SEC = 5.5;
 const WALL_COVER_MULT = 0.55;
 const NEIGHBOUR_MORALE_WINDOW_TICKS = 5 * SIM_TICK_RATE;
@@ -248,6 +249,7 @@ export class BattleEngine {
     this._bfsQueue = new Int16Array(cellCount);
     this._compOpen = new Int16Array(cellCount);
     this._compChu = new Int16Array(cellCount);
+    this._compChuMounted = new Int16Array(cellCount);
     this._compClimb = new Int16Array(cellCount);
     this._compWall = new Int16Array(cellCount);
     this._connectivityKey = '';
@@ -630,6 +632,7 @@ export class BattleEngine {
   }
 
   emitEvent(name, payload) {
+    if (name === 'hit') recordThreat(this, payload.attacker, payload.defender);
     if (name !== 'callout' && name !== 'battleEnd') this.lastActionTick = this.tick;
     if (
       name === 'hit' ||
@@ -1137,6 +1140,7 @@ export class BattleEngine {
     this._routedFlowCache.clear();
     this._hasDynamicClimbers = this._ladderEdgeMap.size > 0 || this._towerBridgeMap.size > 0;
     this._fillComponents(this._compOpen, (c1, r1, c2, r2) => this.isTilePassable(c2, r2, UNIT_TYPES.CAVALRY, FACTIONS.HAN));
+    this._fillComponents(this._compChuMounted, (c1, r1, c2, r2) => this.canTraverseEdge(c1, r1, c2, r2, UNIT_TYPES.CAVALRY, true, false, FACTIONS.CHU));
     this._fillComponents(
       this._compChu,
       (c1, r1, c2, r2) => this.canTraverseEdge(c1, r1, c2, r2, UNIT_TYPES.INFANTRY, true, true, FACTIONS.CHU)
@@ -1160,7 +1164,7 @@ export class BattleEngine {
       return this._compWall[uIdx] !== -1 && this._compWall[uIdx] === this._compWall[gIdx];
     }
     const comp = allowIntactGates
-      ? this._compChu
+      ? (UNIT_STATS[u.type]?.isFoot ? this._compChu : this._compChuMounted)
       : UNIT_STATS[u.type]?.isFoot
         ? this._compClimb
         : this._compOpen;
@@ -1172,7 +1176,7 @@ export class BattleEngine {
     const uc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x)));
     const ur = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.y)));
     const comp = allowIntactGates
-      ? this._compChu
+      ? (UNIT_STATS[u.type]?.isFoot ? this._compChu : this._compChuMounted)
       : UNIT_STATS[u.type]?.isFoot
         ? this._compClimb
         : this._compOpen;
@@ -1381,7 +1385,6 @@ export class BattleEngine {
 
   // How many squads have each squad as their foe, which the learned weights read as focus fire
   _countAim() {
-    if (!this.brains[FACTIONS.HAN] && !this.brains[FACTIONS.CHU]) return;
     for (const u of this.units) u._aimedBy = 0;
     for (const u of this.units) {
       if (!u.alive || u.routed || u._aimId == null) continue;
@@ -1390,26 +1393,41 @@ export class BattleEngine {
     }
   }
 
+  _postRelief(u) {
+    const post = u.playerOrder;
+    const near = (e) => Math.hypot(e.x - post.x, e.y - post.y) <= POST_LEASH;
+    u._postFoe = reliefTarget(this, u, near, u._postFoe);
+    if (u._postFoe) return unitTarget(u, u._postFoe);
+    const dist = Math.hypot(post.x - u.x, post.y - u.y);
+    return dist > 0.55 ? { kind: 'REPOSITION', x: post.x, y: post.y, dist } : null;
+  }
+
   selectTarget(u) {
     this._ensureBuckets();
-    const decoy = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN)?.activeDecoy;
-    // Chu units near Decoy Banner are taunted toward the decoy
-    if (decoy) {
-      const distDecoy = Math.hypot(decoy.x - u.x, decoy.y - u.y);
-      if (distDecoy <= decoy.radius) {
-        return { kind: 'DECOY', x: decoy.x, y: decoy.y, dist: distDecoy };
-      }
-    }
-
-    const commandTarget = this.commandSystem.target(u);
-    if (commandTarget) return commandTarget;
     const stats = UNIT_STATS[u.type];
     const allowIntactGates = u.faction === FACTIONS.CHU;
     const intactGates = this.getActiveGates();
     const effectiveRange = this.getUnitEffectiveRange(u);
+    const heldTarget = () => {
+      if (u.holdFire) return null;
+      if (u.type === UNIT_TYPES.TREBUCHET) {
+        if ((u.ammo ?? 0) <= 0) return null;
+        if (u.aimTarget) {
+          const dist = Math.hypot(u.aimTarget.x - u.x, u.aimTarget.y - u.y);
+          return dist <= effectiveRange && dist >= (stats.minRange || 0)
+            ? { kind: 'GROUND', x: u.aimTarget.x, y: u.aimTarget.y, dist } : null;
+        }
+      }
+      return chooseTarget(this, u, { key: 'hold', hold: true, bonus: e => fieldBonus(this, u, e) });
+    };
+
+    // A squad that has marched to its post fights in reach, helps a neighbour, then walks back
+    if (!this.watchMode && !u.holdFire && u.playerOrder?.kind === 'HOLD' && u.playerOrder.arrived) {
+      return heldTarget() || this._postRelief(u);
+    }
 
     // Player tactical orders override default targeting until resolved
-    if (u.playerOrder) {
+    if (u.playerOrder && (u.manualOverride || !u.tacticalOrder || u.playerOrder.kind !== 'HOLD')) {
       const po = u.playerOrder;
       if (po.kind === 'MOVE' || po.kind === 'FALL_BACK') {
         const d = Math.hypot(po.x - u.x, po.y - u.y);
@@ -1421,23 +1439,21 @@ export class BattleEngine {
         } else {
           // Fight an enemy directly blocking the path without cancelling the move order
           if (po.kind === 'MOVE' && !u.holdFire) {
-            const recentlyHit = this.tick - (u._lastAttackedTick ?? -999) <= 25;
-            const engageRadius = recentlyHit ? Math.max(effectiveRange, 1.35) : 1.25;
+            const ux = (po.x - u.x) / d;
+            const uy = (po.y - u.y) / d;
             let blocker = null;
-            let bestBDist = engageRadius;
-            this._forEachNearbyUnit(u.x, u.y, engageRadius + 0.2, (e) => {
-              if (!e.alive || e.routed || e.concealed || e.faction === u.faction) return;
-              if (this.watchMode && !this.ambushSystem.canSee(u.faction, e)) return;
-              if (!stats.isRanged && this.isMeleeBlocked(u, e)) return;
-              const ed = Math.hypot(e.x - u.x, e.y - u.y);
-              if (ed <= bestBDist) {
-                bestBDist = ed;
-                blocker = e;
-              }
+            let bestBDist = 1.25;
+            this._forEachNearbyUnit(u.x, u.y, 1.25, (e) => {
+              if (!visible(this, u, e)) return;
+              const dx = e.x - u.x, dy = e.y - u.y;
+              const ed = Math.hypot(dx, dy);
+              if (ed > bestBDist || !inReach(this, u, e, ed)) return;
+              // Only actual contact on the forward movement corridor interrupts a move.
+              if (dx * ux + dy * uy < -.15 || Math.abs(dx * uy - dy * ux) > .6) return;
+              bestBDist = ed;
+              blocker = e;
             });
-            if (blocker) {
-              return { kind: 'UNIT', unit: blocker, x: blocker.x, y: blocker.y, dist: bestBDist };
-            }
+            if (blocker) return unitTarget(u, blocker);
           }
           return { kind: 'REPOSITION', x: po.x, y: po.y, dist: d, groupId: po.groupId || null };
         }
@@ -1450,6 +1466,25 @@ export class BattleEngine {
         }
       }
     }
+
+    if (u.playerOrder?.kind === 'HOLD' && (u.manualOverride || !u.tacticalOrder)) return heldTarget();
+    const decoy = this.getFactionStratagems(u.faction === FACTIONS.HAN ? FACTIONS.CHU : FACTIONS.HAN)?.activeDecoy;
+    if (decoy) {
+      const dist = Math.hypot(decoy.x - u.x, decoy.y - u.y);
+      if (dist <= decoy.radius) return { kind: 'DECOY', x: decoy.x, y: decoy.y, dist };
+    }
+    // AI watch plans can respond to nearby fights, but human plans and guard posts cannot.
+    const plan = u.tacticalOrder;
+    if (this.watchMode && !u.manualOverride && !u.holdFire && ['ATTACK_MOVE', 'CHARGE'].includes(plan?.kind)) {
+      const foe = reliefTarget(this, u, e => Math.hypot(e.x - plan.x, e.y - plan.y) <= 6.5);
+      if (foe && (!u.playerOrder || u.playerOrder.kind === 'HOLD')) {
+        u.playerOrder = null;
+        return unitTarget(u, foe);
+      }
+    }
+    const commandTarget = this.commandSystem.target(u);
+    if (commandTarget) return commandTarget;
+    if (u.playerOrder?.kind === 'HOLD') return heldTarget();
 
     // Docked siege towers act as fixed assault bridges onto the wall parapet.
     if (u.type === UNIT_TYPES.SIEGE_TOWER && u.dockedWall) {
@@ -1613,83 +1648,12 @@ export class BattleEngine {
       }
     }
 
-    const uOnWall = u._isOnWall ?? this.isOnWall(u);
-    const enemies = u.faction === FACTIONS.HAN ? this._activeChu : this._activeHan;
     const uIdx = u._cellIdx ?? (Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(u.y))) * GRID_COLS + Math.max(0, Math.min(GRID_COLS - 1, Math.floor(u.x))));
     const comp = allowIntactGates
-      ? this._compChu
-      : stats.isFoot
-        ? this._compClimb
-        : this._compOpen;
+      ? (stats.isFoot ? this._compChu : this._compChuMounted)
+      : stats.isFoot ? this._compClimb : this._compOpen;
     const uComp = comp[uIdx];
-
-    // Find best visible and reachable (for melee) enemy unit
-    let bestEnemy = null;
-    let bestScore = -Infinity;
-    const brain = this.brains[u.faction];
-    const reachCap = 14.0 + (brain ? BRAIN_SCALE : 0);
-
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i];
-      if (!e.alive || e.routed || e.concealed) continue;
-      if (this.watchMode && !this.ambushSystem.canSee(u.faction, e)) continue;
-
-      if (!stats.isRanged) {
-        if (uComp === -1 || comp[e._cellIdx] !== uComp) continue;
-      }
-
-      const dx = e.x - u.x;
-      const dy = e.y - u.y;
-      const distSq = dx * dx + dy * dy;
-      if (bestScore > -Infinity) {
-        const threshold = (reachCap - bestScore) / 2.2;
-        if (threshold > 0 && distSq >= threshold * threshold) continue;
-      }
-      const dist = Math.sqrt(distSq);
-      let score = -dist * 2.2;
-      score += targetUtility(u, e, dist);
-
-      if (stats.isMounted && !stats.isRanged) {
-        if (e.type === UNIT_TYPES.ARCHER || UNIT_STATS[e.type]?.isArtillery || e.type === UNIT_TYPES.SIEGE_RAM) {
-          score += 3.6;
-        }
-        if (e.type === UNIT_TYPES.SPEARMEN) {
-          score -= 7.5;
-        }
-      }
-      if (!stats.isRanged && !stats.isMounted && !stats.isEngine) {
-        if (u.faction === FACTIONS.HAN ? e._threatensHanBackline : e._threatensChuBackline) {
-          score += 3.6;
-        }
-      }
-      if (stats.isRanged && UNIT_STATS[e.type]?.isMounted) {
-        score += 1.4;
-      }
-      if (stats.isFoot && uOnWall === e._isOnWall) {
-        score += 0.8;
-      }
-      if (u.faction === FACTIONS.CHU && this.doctrine.id === 'XIANG_YU_VANGUARD' && e.type === UNIT_TYPES.SIEGE_RAM) {
-        score += 3.5;
-      }
-      if (u.faction === FACTIONS.HAN && e.isCommander) {
-        score += 4.5;
-      }
-      // The network is only asked when its opinion could still change the choice
-      if (brain && score + BRAIN_SCALE > bestScore) score += brainScore(brain, u, e, dist);
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestEnemy = { kind: 'UNIT', unit: e, x: e.x, y: e.y, dist };
-      }
-    }
-
-    if (u.playerOrder?.kind === 'HOLD') {
-      const holdReach = stats.isRanged ? effectiveRange : Math.max(effectiveRange, 1.35);
-      if (bestEnemy && bestEnemy.dist <= holdReach) {
-        return bestEnemy;
-      }
-      return null;
-    }
+    let bestEnemy = chooseTarget(this, u, { bonus: e => fieldBonus(this, u, e) });
 
     // Ladder bearing foot soldiers march to intact outer walls when gates block or parapet foes hold walls.
     if (u.faction === FACTIONS.HAN && u.hasLadder && this.walls.size > 0 && (!bestEnemy || (intactGates.length > 0 && bestEnemy.dist > 3.2))) {
@@ -1805,14 +1769,6 @@ export class BattleEngine {
       if (!bestEnemy || (flagDist < 3.0 && bestEnemy.dist > 1.8)) {
         bestEnemy = { kind: 'FLAG', x: flagX, y: flagY, dist: flagDist };
       }
-    }
-
-    if (u.playerOrder?.kind === 'HOLD') {
-      const holdReach = stats.isRanged ? effectiveRange : Math.max(effectiveRange, 1.35);
-      if (bestEnemy && bestEnemy.kind !== 'FLAG' && bestEnemy.dist <= holdReach) {
-        return bestEnemy;
-      }
-      return null;
     }
 
     return bestEnemy;
@@ -3161,7 +3117,7 @@ export class BattleEngine {
         continue;
       }
       if (!target) {
-        if (((this.tick + u.id) & 3) === 0) {
+        if (u.playerOrder?.kind !== 'HOLD' && ((this.tick + u.id) & 3) === 0) {
           const sepIdle = this._applySeparation(u, 0, 0, true);
           if (sepIdle.vx * sepIdle.vx + sepIdle.vy * sepIdle.vy > 0.0064) {
             this._moveWithCollision(u, sepIdle.vx * 0.45, sepIdle.vy * 0.45, dt, false);
@@ -3190,12 +3146,12 @@ export class BattleEngine {
           didAttack = true;
         }
         const brain = this.brains[u.faction];
-        const footRangedRetreat = stats.isRanged && !stats.isArtillery && !u._isOnWall && u.playerOrder?.kind !== 'HOLD' && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.footKite ?? 1.65) && u.attackTimer > 0.35;
-        if ((stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.horseKite ?? 2.1)) || footRangedRetreat) {
+        const footRangedRetreat = u.playerOrder?.kind !== 'MOVE' && stats.isRanged && !stats.isArtillery && !u._isOnWall && u.playerOrder?.kind !== 'HOLD' && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.footKite ?? 1.65) && u.attackTimer > 0.35;
+        if ((u.playerOrder?.kind !== 'HOLD' && u.playerOrder?.kind !== 'MOVE' && stats.kitesMelee && target.kind === 'UNIT' && !UNIT_STATS[target.unit.type].isRanged && target.dist < (brain?.horseKite ?? 2.1)) || footRangedRetreat) {
           this._stepHorseArcherKite(u, target, stats.kitesMelee ? moveSpeed : moveSpeed * 0.45, dt);
         } else {
           u.isMoving = false;
-          if (((this.tick + u.id) & 3) === 0) {
+          if (u.playerOrder?.kind !== 'HOLD' && ((this.tick + u.id) & 3) === 0) {
             const sep = this._applySeparation(u, 0, 0, true);
             if (sep.vx * sep.vx + sep.vy * sep.vy > 0.0025) {
               this._moveWithCollision(u, sep.vx * 0.45, sep.vy * 0.45, dt, false);

@@ -406,7 +406,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.hanyuan_island.brief",
     "playerGold": 1317,
     "playerProvisions": 843,
-    "enemyBudget": 2540,
+    "enemyBudget": 1710,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL"
@@ -579,7 +579,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.anyi_ridge.brief",
     "playerGold": 1378,
     "playerProvisions": 882,
-    "enemyBudget": 1470,
+    "enemyBudget": 1410,
     "allowedDoctrines": [
       "KILL_ZONE",
       "IRON_WALL",
@@ -666,7 +666,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.pingyang_road.brief",
     "playerGold": 1409,
     "playerProvisions": 902,
-    "enemyBudget": 1480,
+    "enemyBudget": 1390,
     "allowedDoctrines": [
       "XIANG_YU_VANGUARD",
       "HAMMER_AND_ANVIL"
@@ -1076,7 +1076,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gaocheng_depot.brief",
     "playerGold": 1713,
     "playerProvisions": 1096,
-    "enemyBudget": 1040,
+    "enemyBudget": 960,
     "allowedDoctrines": [
       "IRON_WALL",
       "KILL_ZONE"
@@ -1709,7 +1709,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.linzi_crossroads.brief",
     "playerGold": 1685,
     "playerProvisions": 1078,
-    "enemyBudget": 1820,
+    "enemyBudget": 1530,
     "allowedDoctrines": [
       "KILL_ZONE",
       "DECEPTIVE_TRAP"
@@ -2179,7 +2179,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.gucheng_night.brief",
     "playerGold": 1988,
     "playerProvisions": 1272,
-    "enemyBudget": 1730,
+    "enemyBudget": 1520,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "HAMMER_AND_ANVIL"
@@ -2287,7 +2287,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.chengfu_chase.brief",
     "playerGold": 1808,
     "playerProvisions": 1157,
-    "enemyBudget": 2410,
+    "enemyBudget": 2300,
     "allowedDoctrines": [
       "DECEPTIVE_TRAP",
       "XIANG_YU_VANGUARD"
@@ -2419,7 +2419,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.dongcheng_mist.brief",
     "playerGold": 2057,
     "playerProvisions": 1316,
-    "enemyBudget": 3040,
+    "enemyBudget": 2550,
     "allowedDoctrines": [
       "KILL_ZONE",
       "XIANG_YU_VANGUARD"
