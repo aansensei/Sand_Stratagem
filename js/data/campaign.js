@@ -2419,7 +2419,7 @@ export const CAMPAIGN_STAGES = [
     "briefKey": "stage.dongcheng_mist.brief",
     "playerGold": 2057,
     "playerProvisions": 1316,
-    "enemyBudget": 2550,
+    "enemyBudget": 3040,
     "allowedDoctrines": [
       "KILL_ZONE",
       "XIANG_YU_VANGUARD"
